@@ -1069,3 +1069,46 @@ export async function addGeneralExpense(schoolId, payload, actor, mode = 'demo')
   }, mode);
   return entry;
 }
+
+// ================= v8 SAAS GLOBAL ANNOUNCEMENTS (Part 3) =================
+const DEMO_ANNOUNCEMENT_KEY = 'international_school_erp_announcement_v1';
+
+export async function fetchGlobalAnnouncement(mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    try {
+      const snap = await getDoc(doc(db, 'config', 'announcements'));
+      return snap.exists() ? snap.data() : null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const raw = localStorage.getItem(DEMO_ANNOUNCEMENT_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function publishGlobalAnnouncement(payload, actor, mode = 'demo') {
+  const data = {
+    message: normalizeMyanmarText(payload.message || ''),
+    active: Boolean(payload.active),
+    level: payload.level || 'info', // 'info' | 'warning'
+    updatedBy: actor?.fullName || 'App Founder',
+    updatedAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'config', 'announcements'), {
+      ...data,
+      updatedAtServer: serverTimestamp()
+    }, { merge: true });
+    return data;
+  }
+  try {
+    localStorage.setItem(DEMO_ANNOUNCEMENT_KEY, JSON.stringify(data));
+  } catch {
+    // ignore storage errors
+  }
+  return data;
+}
