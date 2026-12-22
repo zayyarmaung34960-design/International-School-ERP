@@ -1,0 +1,413 @@
+import React, { useState } from 'react';
+import { Plus, Search, QrCode, Camera, Trash2, Edit3, Download } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { isFeatureActive } from '../config/features';
+import {
+  compressImageToDataUrl,
+  formatMoney,
+  exportRowsToExcelCSV,
+  maskSensitive,
+  normalizeMyanmarText
+} from '../utils/guardrails';
+import { upsertStudent, archiveStudent, saveMediaBlob, loadMediaBlob } from '../services/erpService';
+import { printStudentIdCard } from '../utils/printEngine';
+import Avatar from '../components/Avatar';
+import Modal from '../components/Modal';
+
+export default function StudentsPage() {
+  const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
+  const [search, setSearch] = useState('');
+  const [gradeFilter, setGradeFilter] = useState('all');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const allowPhotos = isFeatureActive(activeSchool, 'optional_photos');
+  const maskPhone = currentUser?.role === 'teacher';
+
+  const emptyForm = {
+    id: '',
+    studentCode: '',
+    fullName: '',
+    englishName: '',
+    campusId: activeCampusId === 'all' ? activeSchool?.campuses?.[0]?.id || 'campus_ygn' : activeCampusId,
+    grade: activeSchool?.config?.grades?.[2] || 'Grade 1',
+    section: 'A',
+    parentName: '',
+    parentPhone: '',
+    monthlyTuitionMMK: 400000,
+    tuitionCurrency: 'MMK',
+    siblingDiscountPercent: 0,
+    allergies: 'None',
+    bloodGroup: '',
+    photoBlobId: null
+  };
+  const [form, setForm] = useState(emptyForm);
+
+  const students = (workspace.students || []).filter((s) => {
+    if (s.isArchived) return false;
+    if (activeCampusId !== 'all' && s.campusId !== activeCampusId) return false;
+    if (gradeFilter !== 'all' && s.grade !== gradeFilter) return false;
+    if (search.trim()) {
+      const q = normalizeMyanmarText(search).toLowerCase();
+      const hay = `${s.fullName} ${s.englishName} ${s.studentCode} ${s.parentName} ${s.parentPhone}`.toLowerCase();
+      return hay.includes(q);
+    }
+    return true;
+  });
+
+  const handleOpenAdd = () => {
+    setForm(emptyForm);
+    setPhotoPreview(null);
+    setModalOpen(true);
+  };
+
+  const handleOpenEdit = async (stu) => {
+    setForm({ ...stu });
+    if (stu.photoBlobId) {
+      const url = await loadMediaBlob(activeSchoolId, stu.photoBlobId, mode);
+      setPhotoPreview(url);
+    } else {
+      setPhotoPreview(null);
+    }
+    setModalOpen(true);
+  };
+
+  const handlePhotoPick = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageToDataUrl(file, 280, 0.72);
+      setPhotoPreview(compressed);
+    } catch {
+      showToast('ဓာတ်ပုံဖတ်မရပါ', 'error');
+    }
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!form.fullName.trim()) return;
+    setSaving(true);
+    try {
+      let blobId = form.photoBlobId;
+      if (photoPreview && photoPreview.startsWith('data:image')) {
+        blobId = await saveMediaBlob(activeSchoolId, photoPreview, mode);
+      }
+      if (!photoPreview) blobId = null;
+
+      await upsertStudent(
+        activeSchoolId,
+        {
+          ...form,
+          academicYear: activeSchool?.config?.academicYear || '2026-2027',
+          photoBlobId: blobId
+        },
+        currentUser,
+        mode
+      );
+      await refreshData();
+      setModalOpen(false);
+      showToast('ကျောင်းသားအချက်အလက် သိမ်းဆည်းပြီးပါပြီ');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePrintId = async (stu) => {
+    const campus = activeSchool?.campuses?.find((c) => c.id === stu.campusId);
+    const photoDataUrl = stu.photoBlobId ? await loadMediaBlob(activeSchoolId, stu.photoBlobId, mode) : null;
+    printStudentIdCard({ school: activeSchool, student: stu, campusName: campus?.name, photoDataUrl });
+  };
+
+  const handleExport = () => {
+    exportRowsToExcelCSV(
+      `Students_${activeSchool?.schoolCode || 'ERP'}`,
+      ['Student Code', 'Full Name', 'English Name', 'Grade', 'Section', 'Parent', 'Phone', 'Monthly Tuition (MMK)', 'Allergies'],
+      students.map((s) => [
+        s.studentCode,
+        s.fullName,
+        s.englishName,
+        s.grade,
+        s.section,
+        s.parentName,
+        s.parentPhone,
+        s.monthlyTuitionMMK,
+        s.allergies
+      ])
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-extrabold text-slate-900">ကျောင်းသားစာရင်း (SIS & Barcode ID)</h1>
+          <p className="text-xs text-slate-500">ဓာတ်ပုံထည့်လိုက ထည့်နိုင်ပြီး မထည့်လိုပါက Initials Avatar ဖြင့် သုံးနိုင်ပါသည်။</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={handleExport}
+            className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4 text-emerald-600" /> Excel Export
+          </button>
+          {['founder', 'owner', 'operator'].includes(currentUser?.role) && (
+            <button
+              onClick={handleOpenAdd}
+              className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+            >
+              <Plus className="w-4 h-4" /> ကျောင်းသားသစ် ထည့်မည်
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 flex flex-wrap gap-3">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ကျောင်းသားအမည်၊ ID ကုဒ်၊ မိဘဖုန်းဖြင့် ရှာရန်..."
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:border-indigo-500"
+          />
+        </div>
+        <select
+          value={gradeFilter}
+          onChange={(e) => setGradeFilter(e.target.value)}
+          className="px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold bg-slate-50"
+        >
+          <option value="all">အတန်းအားလုံး (All Grades)</option>
+          {(activeSchool?.config?.grades || []).map((g) => (
+            <option key={g} value={g}>{g}</option>
+          ))}
+        </select>
+      </div>
+
+      {/* Student Cards Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {students.map((stu) => (
+          <div key={stu.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm hover:shadow-md transition space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Avatar name={stu.fullName} blobId={stu.photoBlobId} size="lg" />
+                <div className="min-w-0">
+                  <span className="font-mono text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">
+                    {stu.studentCode}
+                  </span>
+                  <h3 className="font-extrabold text-sm text-slate-900 truncate mt-1">{stu.fullName}</h3>
+                  {stu.englishName && <p className="text-xs text-slate-500 truncate">{stu.englishName}</p>}
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold shrink-0">
+                {stu.grade}-{stu.section}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-xl border border-slate-100">
+              <div>
+                <p className="text-slate-400">မိဘ/အုပ်ထိန်းသူ</p>
+                <p className="font-bold text-slate-800 truncate">{stu.parentName || '-'}</p>
+                <p className="font-mono text-[11px] text-slate-600">{maskSensitive(stu.parentPhone, maskPhone)}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-slate-400">လစဉ်ကျောင်းလခ</p>
+                <p className="font-extrabold text-emerald-700">{formatMoney(stu.monthlyTuitionMMK)}</p>
+                {stu.siblingDiscountPercent > 0 && (
+                  <p className="text-[10px] font-bold text-indigo-600">Sibling -{stu.siblingDiscountPercent}%</p>
+                )}
+              </div>
+            </div>
+
+            {stu.allergies && stu.allergies !== 'None' && (
+              <div className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-lg">
+                ⚠️ Allergy: {stu.allergies}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                onClick={() => handlePrintId(stu)}
+                className="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <QrCode className="w-3.5 h-3.5" /> Barcode ID Card
+              </button>
+              {['founder', 'owner', 'operator'].includes(currentUser?.role) && (
+                <>
+                  <button
+                    onClick={() => handleOpenEdit(stu)}
+                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={async () => {
+                      if (window.confirm(`${stu.fullName} ကို Archive (Soft Delete) လုပ်မည်လား?`)) {
+                        await archiveStudent(activeSchoolId, stu.id, currentUser, mode);
+                        await refreshData();
+                        showToast('ကျောင်းသားစာရင်းကို Archive လုပ်ပြီးပါပြီ');
+                      }
+                    }}
+                    className="p-2 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-600"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Add / Edit Student Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={form.id ? 'ကျောင်းသားအချက်အလက် ပြင်ဆင်ရန်' : 'ကျောင်းသားသစ် စာရင်းသွင်းရန်'}
+        maxWidth="max-w-xl"
+      >
+        <form onSubmit={handleSave} className="space-y-4">
+          {allowPhotos && (
+            <div className="flex items-center gap-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <Avatar name={form.fullName || 'ST'} previewUrl={photoPreview} size="xl" />
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold text-slate-800">ကျောင်းသား ဓာတ်ပုံ (Optional — မထည့်လည်းရပါသည်)</p>
+                <div className="flex flex-wrap gap-2">
+                  <label className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5" /> ဓာတ်ပုံရွေးမည်
+                    <input type="file" accept="image/*" onChange={handlePhotoPick} className="hidden" />
+                  </label>
+                  {photoPreview && (
+                    <button
+                      type="button"
+                      onClick={() => setPhotoPreview(null)}
+                      className="px-3 py-1.5 rounded-lg border border-rose-300 text-rose-600 text-xs font-bold"
+                    >
+                      ပုံဖယ်မည်
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-bold text-slate-700">မြန်မာအမည် *</label>
+              <input
+                required
+                value={form.fullName}
+                onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700">English Name</label>
+              <input
+                value={form.englishName}
+                onChange={(e) => setForm({ ...form, englishName: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-xs font-bold text-slate-700">Campus</label>
+              <select
+                value={form.campusId}
+                onChange={(e) => setForm({ ...form, campusId: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              >
+                {(activeSchool?.campuses || []).map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700">Grade</label>
+              <select
+                value={form.grade}
+                onChange={(e) => setForm({ ...form, grade: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              >
+                {(activeSchool?.config?.grades || []).map((g) => (
+                  <option key={g} value={g}>{g}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700">Section</label>
+              <input
+                value={form.section}
+                onChange={(e) => setForm({ ...form, section: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-bold text-slate-700">မိဘအမည် (Parent Name)</label>
+              <input
+                value={form.parentName}
+                onChange={(e) => setForm({ ...form, parentName: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700">မိဘဖုန်းနံပါတ်</label>
+              <input
+                value={form.parentPhone}
+                onChange={(e) => setForm({ ...form, parentPhone: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-xs font-bold text-slate-700">လစဉ်ကျောင်းလခ (MMK)</label>
+              <input
+                type="number"
+                value={form.monthlyTuitionMMK}
+                onChange={(e) => setForm({ ...form, monthlyTuitionMMK: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700">Sibling Discount (%)</label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                value={form.siblingDiscountPercent}
+                onChange={(e) => setForm({ ...form, siblingDiscountPercent: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700">ဓာတ်မတည့်မှု (Allergies)</label>
+              <input
+                value={form.allergies}
+                onChange={(e) => setForm({ ...form, allergies: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border text-xs font-bold">
+              Cancel
+            </button>
+            <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">
+              {saving ? 'သိမ်းနေသည်...' : 'သိမ်းဆည်းမည်'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
