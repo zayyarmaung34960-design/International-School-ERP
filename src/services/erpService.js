@@ -18,7 +18,8 @@ import {
   signInWithPopup,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  signOut
+  signOut,
+  updatePassword
 } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
@@ -1111,4 +1112,84 @@ export async function publishGlobalAnnouncement(payload, actor, mode = 'demo') {
     // ignore storage errors
   }
   return data;
+}
+
+// ================= v9 ACCOUNT HIERARCHY, STAFF ROLES, PASSWORD CHANGE & NOTIFICATIONS =================
+export const STAFF_ROLE_CATALOG = [
+  { id: 'operator', label: 'App Operator / Admin (ကျောင်းစီမံသူ)', level: 2, permissions: ['manage_students', 'manage_teachers', 'manage_attendance', 'manage_fees', 'submit_owner'] },
+  { id: 'teacher', label: 'Teacher (ဆရာ/ဆရာမ)', level: 3, permissions: ['manage_class_attendance', 'create_parent_student', 'handover_sync', 'submit_operator', 'leave_request'] },
+  { id: 'accountant', label: 'Accountant (စာရင်းကိုင်)', level: 3, permissions: ['manage_fees', 'verify_payments', 'view_ledger'] },
+  { id: 'receptionist', label: 'Receptionist (ဧည့်ကြို/ရုံးအုပ်)', level: 3, permissions: ['manage_students', 'manage_gatepass', 'view_attendance'] },
+  { id: 'driver', label: 'Ferry Driver (ကျောင်းကားမောင်း)', level: 4, permissions: ['bus_checkin', 'leave_request', 'view_own_payroll'] },
+  { id: 'security', label: 'Security Guard (လုံခြုံရေး)', level: 4, permissions: ['gate_pass_verify', 'visitor_log', 'leave_request', 'view_own_payroll'] },
+  { id: 'cleaner', label: 'Cleaner / Housekeeping (သန့်ရှင်းရေးဝန်ထမ်း)', level: 4, permissions: ['daily_checklist', 'leave_request', 'view_own_payroll'] },
+  { id: 'nurse', label: 'School Nurse (ကျောင်းသူနာပြု)', level: 4, permissions: ['view_medical_alerts', 'incident_log', 'leave_request', 'view_own_payroll'] },
+  { id: 'staff_other', label: 'Other Staff (အခြားဝန်ထမ်း)', level: 4, permissions: ['leave_request', 'view_own_payroll'] },
+  { id: 'parent', label: 'Parent / Guardian (မိဘ/အုပ်ထိန်းသူ)', level: 5, permissions: ['view_child', 'dropoff_pickup', 'upload_payment'] },
+  { id: 'student', label: 'Student (ကျောင်းသား)', level: 5, permissions: ['view_own_profile', 'view_homework', 'view_timetable'] }
+];
+
+export async function changeOwnPasswordLive(newPassword) {
+  const pw = String(newPassword || '').trim();
+  if (pw.length < 6) throw new Error('Password သည် အနည်းဆုံး ၆ လုံး ရှိရပါမည်။');
+  if (isFirebaseConfigured() && auth?.currentUser) {
+    await updatePassword(auth.currentUser, pw);
+    return { ok: true, mode: 'live' };
+  }
+  return { ok: true, mode: 'demo' };
+}
+
+const DEMO_NOTIF_KEY = 'international_school_erp_notifications_v1';
+
+export async function pushSchoolNotification(schoolId, notif, mode = 'demo') {
+  const item = {
+    id: `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: notif.title || 'အသိပေးချက်',
+    body: notif.body || '',
+    targetRole: notif.targetRole || 'all',
+    read: false,
+    createdAt: new Date().toISOString()
+  };
+  // Trigger native browser/web notification if permission granted
+  try {
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      new Notification(item.title, { body: item.body });
+    }
+  } catch {
+    // ignore browser notification errors
+  }
+  if (mode === 'live' && isFirebaseConfigured() && db && schoolId) {
+    await setDoc(doc(db, 'schools', schoolId, 'notifications', item.id), {
+      ...item,
+      createdAtServer: serverTimestamp()
+    });
+    return item;
+  }
+  try {
+    const raw = localStorage.getItem(DEMO_NOTIF_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    list.unshift({ ...item, schoolId });
+    localStorage.setItem(DEMO_NOTIF_KEY, JSON.stringify(list.slice(0, 50)));
+  } catch {
+    // ignore storage errors
+  }
+  return item;
+}
+
+export async function fetchSchoolNotifications(schoolId, role = 'all', mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db && schoolId) {
+    try {
+      const snap = await getDocs(query(collection(db, 'schools', schoolId, 'notifications'), orderBy('createdAt', 'desc'), limit(25)));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((n) => n.targetRole === 'all' || n.targetRole === role);
+    } catch {
+      return [];
+    }
+  }
+  try {
+    const raw = localStorage.getItem(DEMO_NOTIF_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return list.filter((n) => (!schoolId || n.schoolId === schoolId) && (n.targetRole === 'all' || n.targetRole === role)).slice(0, 25);
+  } catch {
+    return [];
+  }
 }
