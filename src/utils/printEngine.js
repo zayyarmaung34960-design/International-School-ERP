@@ -98,14 +98,11 @@ export function triggerRawBtTestPrint(schoolName = 'International School ERP') {
     'THERMAL PRINTER TEST OK',
     'Status: Connected & Ready',
     `Time: ${new Date().toLocaleString()}`,
-    '------------------------------',
+        '------------------------------',
     'International School ERP',
-    '
+    '\n\n\n'
+  ].join('\n');
 
-
-'
-  ].join('
-');
   const encoded = btoa(unescape(encodeURIComponent(text)));
   window.location.href = `rawbt:base64,${encoded}`;
 }
