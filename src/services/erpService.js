@@ -13,11 +13,15 @@ import {
   increment
 } from 'firebase/firestore';
 import {
+  GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signOut
 } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { auth, db, googleProvider, isFirebaseConfigured, getSecondaryAuth } from '../firebase';
 import { createInitialDemoState } from '../data/demoSeed';
 import { buildDefaultFeatureFlags, DEFAULT_SCHOOL_CONFIG } from '../config/features';
@@ -119,9 +123,64 @@ export async function loadMediaBlob(schoolId, blobId, mode = 'demo') {
 }
 
 // ================= AUTHENTICATION (Guardrail #4: Secondary Auth for User Creation) =================
+function mapGoogleAuthError(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  const combined = `${code} ${msg}`;
+  if (combined.includes('12501') || code === 'auth/popup-closed-by-user' || msg.toLowerCase().includes('canceled') || msg.toLowerCase().includes('cancelled')) {
+    return 'Google Account ရွေးချယ်မှုကို ပယ်ဖျက်လိုက်ပါသည်။ ပြန်လည်စမ်းကြည့်ပါ။';
+  }
+  if (combined.includes('DEVELOPER_ERROR') || combined.includes(': 10') || msg.includes(' 10') || combined.includes('10:')) {
+    return 'Google Sign-In Setup မပြည့်စုံသေးပါ (Error 10) — Firebase Console → Android App တွင် APK ၏ SHA-1 ထည့်ပြီး google-services.json အသစ်ကို GitHub Secret (GOOGLE_SERVICES_JSON) ထဲ ပြန်ထည့်ပါ။';
+  }
+  if (combined.includes('12500') || combined.includes('default_web_client_id')) {
+    return 'Firebase Authentication → Sign-in method တွင် Google ကို Enable လုပ်ပြီး google-services.json (client_type 3 ပါသော) ဖိုင်အသစ် ပြန်ထည့်ပါ (Error 12500)။';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Firebase Console → Authentication → Sign-in method တွင် Google Provider ကို Enable မဖွင့်ရသေးပါ။';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'Firebase Console → Authentication → Settings → Authorized domains ထဲသို့ ယခု Website Domain ကို ထည့်ပေးပါ။';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Browser Popup ပိတ်ထားပါသည် — Popup Allow ပေးပါ (သို့မဟုတ် Email / Password ဖြင့် ဝင်ပါ)။';
+  }
+  if (code === 'auth/network-request-failed' || combined.includes(' 7:')) {
+    return 'Google Auth ဆာဗာနှင့် ချိတ်ဆက်မရပါ — အင်တာနက်လိုင်း သို့မဟုတ် Private DNS / VPN ကို စစ်ဆေးပါ။';
+  }
+  return msg || 'Google Sign-In မအောင်မြင်ပါ။';
+}
+
+export async function signOutGoogleNative() {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await FirebaseAuthentication.signOut();
+    } catch {
+      // ignore native signOut errors
+    }
+  }
+}
+
 export async function loginWithGoogleLive() {
   if (!isFirebaseConfigured() || !auth) throw new Error('Firebase is not configured yet.');
-  const res = await signInWithPopup(auth, googleProvider);
+  let res;
+  try {
+    if (Capacitor.isNativePlatform()) {
+      // Native Android Google Sign-In (Google Play Services — NO WebView popup, NO firebaseapp.com redirect!)
+      const nativeResult = await FirebaseAuthentication.signInWithGoogle();
+      const idToken = nativeResult?.credential?.idToken;
+      if (!idToken) {
+        throw new Error('Google ID Token မရရှိပါ — google-services.json နှင့် SHA-1 ကို Firebase Console တွင် စစ်ဆေးပါ။');
+      }
+      const credential = GoogleAuthProvider.credential(idToken);
+      res = await signInWithCredential(auth, credential);
+    } else {
+      // Web Browser Popup Sign-In
+      res = await signInWithPopup(auth, googleProvider);
+    }
+  } catch (err) {
+    throw new Error(mapGoogleAuthError(err));
+  }
   const u = res.user;
   const userRef = doc(db, 'users', u.uid);
   const snap = await getDoc(userRef);
