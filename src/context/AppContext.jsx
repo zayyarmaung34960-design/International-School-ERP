@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '../firebase';
 import { TRANSLATIONS } from '../i18n/translations';
 import {
@@ -13,32 +13,65 @@ import {
 
 const AppContext = createContext(null);
 
+const EMPTY_WORKSPACE = {
+  students: [],
+  invoices: [],
+  payments: [],
+  attendance: [],
+  staff: [],
+  leaves: [],
+  payrolls: [],
+  ledger: [],
+  auditLogs: [],
+  notifications: [],
+  uniformItems: [],
+  uniformSales: [],
+  busRoutes: [],
+  busLogs: [],
+  gatePasses: [],
+  canteenMenu: [],
+  canteenWallets: [],
+  canteenTxns: [],
+  libraryBooks: [],
+  libraryLoans: [],
+  timetable: [],
+  homeworks: [],
+  ptcSlots: [],
+  gradeReports: [],
+  makerCheckerRequests: [],
+  securityDeposits: [],
+  dunningLogs: [],
+  safeguardingCases: [],
+  senIepPlans: [],
+  expatDocs: [],
+  ecaClubs: [],
+  campusVisitors: [],
+  alumniRecords: []
+};
+
 export function AppProvider({ children }) {
   const [mode, setMode] = useState(() => (isFirebaseConfigured() ? 'live' : 'demo'));
-  const [lang, setLang] = useState(() => localStorage.getItem('ise_lang') || 'my');
+  const [lang, setLang] = useState(() => {
+    try {
+      return localStorage.getItem('ise_lang') || 'my';
+    } catch {
+      return 'my';
+    }
+  });
   const [currentUser, setCurrentUser] = useState(null);
   const [schools, setSchools] = useState([]);
   const [users, setUsers] = useState([]);
   const [activeSchoolId, setActiveSchoolId] = useState('SCH-INTL-001');
   const [activeCampusId, setActiveCampusId] = useState('all');
-  const [workspace, setWorkspace] = useState({
-    students: [],
-    invoices: [],
-    payments: [],
-    attendance: [],
-    staff: [],
-    leaves: [],
-    payrolls: [],
-    ledger: [], auditLogs: [], notifications: [],
-    uniformItems: [], uniformSales: [], busRoutes: [], busLogs: [], gatePasses: [], canteenMenu: [], canteenWallets: [], canteenTxns: [], libraryBooks: [], libraryLoans: [], timetable: [], homeworks: [], ptcSlots: [], gradeReports: [], makerCheckerRequests: [], securityDeposits: [], dunningLogs: [], safeguardingCases: [], senIepPlans: [], expatDocs: [], ecaClubs: [], campusVisitors: [], alumniRecords: []
-  });
+  const [workspace, setWorkspace] = useState(EMPTY_WORKSPACE);
   const [activePage, setActivePage] = useState('dashboard');
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
+  const manualLoginRef = useRef(false);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type, id: Date.now() });
-    setTimeout(() => setToast((prev) => (prev && Date.now() - prev.id >= 3200 ? null : prev)), 3400);
+    setTimeout(() => setToast((prev) => (prev && Date.now() - prev.id >= 3200 ? null : prev)), 3600);
   }, []);
 
   const t = useCallback(
@@ -49,133 +82,228 @@ export function AppProvider({ children }) {
   const toggleLang = () => {
     const next = lang === 'my' ? 'en' : 'my';
     setLang(next);
-    localStorage.setItem('ise_lang', next);
+    try {
+      localStorage.setItem('ise_lang', next);
+    } catch {
+      // ignore storage errors
+    }
   };
 
-  const refreshData = useCallback(async (targetSchoolId, targetMode) => {
+  const refreshData = useCallback(async (targetSchoolId, targetMode, profileOverride) => {
     const useMode = targetMode || mode;
-    const { schools: scList, users: uList } = await fetchAllSchoolsAndUsers(useMode);
-    setSchools(scList);
-    setUsers(uList);
+    const useProfile = profileOverride || currentUser;
 
-    const chosenSchoolId =
-      targetSchoolId ||
-      (scList.some((s) => s.id === activeSchoolId) ? activeSchoolId : scList[0]?.id || null);
-
-    if (chosenSchoolId) {
-      setActiveSchoolId(chosenSchoolId);
-      const ws = await fetchSchoolWorkspace(chosenSchoolId, useMode);
-      if (ws) setWorkspace(ws);
+    // Never query Firestore Live before user signs in
+    if (useMode === 'live' && isFirebaseConfigured() && !auth?.currentUser && !useProfile) {
+      return;
     }
-  }, [mode, activeSchoolId]);
 
-  useEffect(() => {
-    let unsubAuth = null;
-    async function init() {
-      setLoading(true);
-      await refreshData(null, mode);
-      if (mode === 'live' && isFirebaseConfigured() && auth) {
-        unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
-          if (!fbUser) {
-            setCurrentUser(null);
-            setLoading(false);
-            return;
-          }
-          const { users: uList, schools: scList } = await fetchAllSchoolsAndUsers('live');
-          const profile = uList.find((u) => u.uid === fbUser.uid);
-          if (profile) {
-            setCurrentUser(profile);
-            const scId = profile.schoolId || scList[0]?.id || null;
-            if (scId) {
-              setActiveSchoolId(scId);
-              const ws = await fetchSchoolWorkspace(scId, 'live');
-              if (ws) setWorkspace(ws);
-            }
-            if (profile.role === 'founder') setActivePage('founder');
-            else if (profile.role === 'parent') setActivePage('parent');
-            else setActivePage('dashboard');
-          }
-          setLoading(false);
-        });
+    try {
+      const { schools: scList, users: uList } = await fetchAllSchoolsAndUsers(useMode, useProfile);
+      setSchools(scList || []);
+      setUsers(uList || []);
+
+      const chosenSchoolId =
+        targetSchoolId ||
+        useProfile?.schoolId ||
+        ((scList || []).some((s) => s.id === activeSchoolId) ? activeSchoolId : scList?.[0]?.id || null);
+
+      if (chosenSchoolId) {
+        setActiveSchoolId(chosenSchoolId);
+        const ws = await fetchSchoolWorkspace(chosenSchoolId, useMode, useProfile?.role);
+        if (ws) setWorkspace(ws);
       } else {
-        setLoading(false);
+        setWorkspace(EMPTY_WORKSPACE);
+      }
+    } catch (err) {
+      console.error('refreshData error:', err);
+      showToast(err?.message || 'Data ဖတ်ယူရာတွင် အမှားဖြစ်နေပါသည်', 'error');
+    }
+  }, [mode, activeSchoolId, currentUser, showToast]);
+
+  // Initial Auth Boot — NEVER hangs on loading spinner
+  useEffect(() => {
+    let mounted = true;
+    let unsubAuth = null;
+
+    // Hard safety net: never leave loading spinner stuck longer than 5 seconds
+    const safetyTimer = setTimeout(() => {
+      if (mounted) setLoading(false);
+    }, 5000);
+
+    async function boot() {
+      try {
+        if (isFirebaseConfigured() && auth && mode === 'live') {
+          unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
+            if (!mounted) return;
+            if (manualLoginRef.current) return;
+
+            if (!fbUser) {
+              setCurrentUser(null);
+              setSchools([]);
+              setUsers([]);
+              setWorkspace(EMPTY_WORKSPACE);
+              setLoading(false);
+              clearTimeout(safetyTimer);
+              return;
+            }
+
+            try {
+              const snap = await getDoc(doc(db, 'users', fbUser.uid));
+              if (!mounted) return;
+              if (snap.exists()) {
+                const profile = { uid: fbUser.uid, ...snap.data() };
+                setCurrentUser(profile);
+                setActiveCampusId(profile.campusId || 'all');
+                await refreshData(profile.schoolId, 'live', profile);
+                if (profile.role === 'founder') setActivePage('founder');
+                else if (profile.role === 'parent') setActivePage('parent');
+                else setActivePage('dashboard');
+              } else {
+                setCurrentUser(null);
+              }
+            } catch (err) {
+              console.error('Auth state load error:', err);
+              if (mounted) setCurrentUser(null);
+            } finally {
+              if (mounted) {
+                setLoading(false);
+                clearTimeout(safetyTimer);
+              }
+            }
+          });
+        } else {
+          const { schools: scList, users: uList } = await fetchAllSchoolsAndUsers('demo');
+          if (mounted) {
+            setSchools(scList || []);
+            setUsers(uList || []);
+            const scId = scList?.[0]?.id || 'SCH-INTL-001';
+            setActiveSchoolId(scId);
+            const ws = await fetchSchoolWorkspace(scId, 'demo', 'founder');
+            if (ws) setWorkspace(ws);
+          }
+          if (mounted) {
+            setLoading(false);
+            clearTimeout(safetyTimer);
+          }
+        }
+      } catch (err) {
+        console.error('Boot error:', err);
+        if (mounted) {
+          setLoading(false);
+          clearTimeout(safetyTimer);
+        }
       }
     }
-    init();
+
+    boot();
     return () => {
+      mounted = false;
+      clearTimeout(safetyTimer);
       if (unsubAuth) unsubAuth();
     };
-  }, [mode]);
+  }, []);
 
-  // Guardrail #5 & #7: Realtime Remote Force-Logout Session Watcher (with strict cleanup!)
+  // Guardrail #5 & #7: Realtime Remote Force-Logout Session Watcher
   useEffect(() => {
     if (mode !== 'live' || !isFirebaseConfigured() || !db || !currentUser?.uid) return;
     const initialVersion = currentUser.sessionVersion || 1;
-    const unsub = onSnapshot(doc(db, 'users', currentUser.uid), (snap) => {
-      if (!snap.exists()) return;
-      const latest = snap.data().sessionVersion || 1;
-      if (latest > initialVersion) {
-        signOut(auth);
-        setCurrentUser(null);
-        showToast('သင့်အကောင့်ကို Admin မှ Remote Logout လုပ်လိုက်ပါသည်။', 'error');
+    const unsub = onSnapshot(
+      doc(db, 'users', currentUser.uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const latest = snap.data().sessionVersion || 1;
+        if (latest > initialVersion) {
+          signOut(auth);
+          setCurrentUser(null);
+          showToast('သင့်အကောင့်ကို Admin မှ Remote Logout လုပ်လိုက်ပါသည်။', 'error');
+        }
+      },
+      () => {
+        // Ignore transient listener permission errors silently
       }
-    });
+    );
     return () => unsub();
   }, [mode, currentUser?.uid]);
 
   const loginDemoRole = async (role) => {
-    const { schools: scList, users: uList } = await fetchAllSchoolsAndUsers('demo');
-    setSchools(scList);
-    setUsers(uList);
-    const matched = uList.find((u) => u.role === role) || uList[0];
-    setMode('demo');
-    setCurrentUser(matched);
-    const scId = matched.schoolId || scList[0]?.id;
-    setActiveSchoolId(scId);
-    setActiveCampusId(matched.campusId || 'all');
-    if (scId) {
-      const ws = await fetchSchoolWorkspace(scId, 'demo');
-      if (ws) setWorkspace(ws);
+    try {
+      const { schools: scList, users: uList } = await fetchAllSchoolsAndUsers('demo');
+      setSchools(scList);
+      setUsers(uList);
+      const matched = uList.find((u) => u.role === role) || uList[0];
+      setMode('demo');
+      setCurrentUser(matched);
+      const scId = matched.schoolId || scList[0]?.id;
+      setActiveSchoolId(scId);
+      setActiveCampusId(matched.campusId || 'all');
+      if (scId) {
+        const ws = await fetchSchoolWorkspace(scId, 'demo', role);
+        if (ws) setWorkspace(ws);
+      }
+      if (role === 'founder') setActivePage('founder');
+      else if (role === 'parent') setActivePage('parent');
+      else setActivePage('dashboard');
+      setLoading(false);
+      showToast(`${matched.fullName} အဖြစ် ဝင်ရောက်ပြီးပါပြီ (Demo Mode)`);
+    } catch (err) {
+      showToast(err?.message || 'Demo login failed', 'error');
     }
-    if (role === 'founder') setActivePage('founder');
-    else if (role === 'parent') setActivePage('parent');
-    else setActivePage('dashboard');
-    showToast(`${matched.fullName} အဖြစ် ဝင်ရောက်ပြီးပါပြီ`);
   };
 
   const loginGoogle = async () => {
-    const profile = await loginWithGoogleLive();
-    setMode('live');
-    setCurrentUser(profile);
-    await refreshData(profile.schoolId, 'live');
-    setActivePage(profile.role === 'founder' ? 'founder' : profile.role === 'parent' ? 'parent' : 'dashboard');
-    showToast(`Welcome, ${profile.fullName}`);
+    manualLoginRef.current = true;
+    try {
+      const profile = await loginWithGoogleLive();
+      setMode('live');
+      setCurrentUser(profile);
+      setActiveCampusId(profile.campusId || 'all');
+      await refreshData(profile.schoolId, 'live', profile);
+      setActivePage(profile.role === 'founder' ? 'founder' : profile.role === 'parent' ? 'parent' : 'dashboard');
+      showToast(`Welcome, ${profile.fullName}`);
+    } finally {
+      manualLoginRef.current = false;
+      setLoading(false);
+    }
   };
 
   const loginCredentials = async (schoolCode, loginId, password) => {
-    if (mode === 'live' && isFirebaseConfigured()) {
-      const profile = await loginWithIdPasswordLive(schoolCode, loginId, password);
-      setCurrentUser(profile);
-      await refreshData(profile.schoolId, 'live');
-      setActivePage(profile.role === 'founder' ? 'founder' : profile.role === 'parent' ? 'parent' : 'dashboard');
-      return;
+    if (isFirebaseConfigured() && auth) {
+      manualLoginRef.current = true;
+      try {
+        const profile = await loginWithIdPasswordLive(schoolCode, loginId, password);
+        setMode('live');
+        setCurrentUser(profile);
+        setActiveCampusId(profile.campusId || 'all');
+        await refreshData(profile.schoolId, 'live', profile);
+        setActivePage(profile.role === 'founder' ? 'founder' : profile.role === 'parent' ? 'parent' : 'dashboard');
+        showToast(`Welcome, ${profile.fullName}`);
+        return;
+      } finally {
+        manualLoginRef.current = false;
+        setLoading(false);
+      }
     }
-    // Demo credential lookup
     const { users: uList, schools: scList } = await fetchAllSchoolsAndUsers('demo');
     const found = uList.find((u) => u.loginId.toLowerCase() === loginId.trim().toLowerCase());
     if (!found) throw new Error('Demo ID မှားနေပါသည် (owner / operator / teacher1 / parent1 / founder)');
+    setMode('demo');
     setCurrentUser(found);
     const scId = found.schoolId || scList[0]?.id;
     setActiveSchoolId(scId);
     setActiveCampusId(found.campusId || 'all');
-    const ws = await fetchSchoolWorkspace(scId, 'demo');
+    const ws = await fetchSchoolWorkspace(scId, 'demo', found.role);
     if (ws) setWorkspace(ws);
     setActivePage(found.role === 'founder' ? 'founder' : found.role === 'parent' ? 'parent' : 'dashboard');
   };
 
   const logout = async () => {
-    if (mode === 'live' && auth) {
-      await signOut(auth);
+    try {
+      if (auth?.currentUser) {
+        await signOut(auth);
+      }
+    } catch {
+      // ignore signOut errors
     }
     setCurrentUser(null);
     setActivePage('dashboard');
@@ -184,13 +312,13 @@ export function AppProvider({ children }) {
   const switchSchool = async (schoolId) => {
     setActiveSchoolId(schoolId);
     setActiveCampusId('all');
-    const ws = await fetchSchoolWorkspace(schoolId, mode);
+    const ws = await fetchSchoolWorkspace(schoolId, mode, currentUser?.role);
     if (ws) setWorkspace(ws);
   };
 
   const handleResetDemo = async () => {
     resetDemoDatabase();
-    await refreshData('SCH-INTL-001', 'demo');
+    await refreshData('SCH-INTL-001', 'demo', currentUser);
     showToast('Demo Data အားလုံးကို မူလအတိုင်း ပြန်လည်စတင်ပြီးပါပြီ');
   };
 
@@ -215,6 +343,7 @@ export function AppProvider({ children }) {
         activePage,
         setActivePage,
         loading,
+        setLoading,
         toast,
         showToast,
         refreshData,
