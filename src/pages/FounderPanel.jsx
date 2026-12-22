@@ -13,15 +13,17 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { FEATURE_CATALOG } from '../config/features';
-import { createSchoolRecord, updateSchoolRecord } from '../services/erpService';
+import { createSchoolRecord, updateSchoolRecord, createLinkedUserAccount, forceLogoutUser } from '../services/erpService';
 import Modal from '../components/Modal';
 
 export default function FounderPanel() {
-  const { schools, currentUser, mode, refreshData, switchSchool, setActivePage, showToast } = useApp();
+  const { schools, users, currentUser, mode, refreshData, switchSchool, setActivePage, showToast } = useApp();
   const [showCreate, setShowCreate] = useState(false);
   const [editingSchool, setEditingSchool] = useState(null);
   const [featureSchool, setFeatureSchool] = useState(null);
   const [tab, setTab] = useState('active');
+  const [deleteOwnerTarget, setDeleteOwnerTarget] = useState(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
   const [form, setForm] = useState({
     name: '',
@@ -30,7 +32,12 @@ export default function FounderPanel() {
     maxCampuses: 3,
     subscriptionExpiry: '2027-12-31',
     planTier: 'Enterprise Multi-Campus',
-    phone: ''
+    phone: '',
+    ownerFullName: '',
+    ownerGmail: '',
+    ownerPhone: '',
+    ownerLoginCode: 'owner',
+    ownerPassword: ''
   });
 
   const activeSchools = schools.filter((s) => s.status !== 'deleted');
@@ -40,7 +47,25 @@ export default function FounderPanel() {
   const handleCreateSchool = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    await createSchoolRecord(form, currentUser, mode);
+    const sc = await createSchoolRecord(form, currentUser, mode);
+    if (form.ownerPassword && form.ownerPassword.trim().length >= 6 && (form.ownerGmail || form.ownerPhone || form.ownerLoginCode)) {
+      try {
+        await createLinkedUserAccount({
+          schoolId: sc.id,
+          schoolCode: sc.schoolCode,
+          loginId: form.ownerLoginCode || form.ownerGmail || form.ownerPhone,
+          password: form.ownerPassword.trim(),
+          fullName: form.ownerFullName || `${sc.name} Owner`,
+          role: 'owner',
+          phone: form.ownerPhone || form.phone || '',
+          gmail: form.ownerGmail || '',
+          campusId: 'all',
+          mode
+        });
+      } catch (err) {
+        showToast(err?.message || 'Owner အကောင့်ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
+      }
+    }
     await refreshData();
     setShowCreate(false);
     setForm({
@@ -50,9 +75,37 @@ export default function FounderPanel() {
       maxCampuses: 3,
       subscriptionExpiry: '2027-12-31',
       planTier: 'Enterprise Multi-Campus',
-      phone: ''
+      phone: '',
+      ownerFullName: '',
+      ownerGmail: '',
+      ownerPhone: '',
+      ownerLoginCode: 'owner',
+      ownerPassword: ''
     });
-    showToast('ကျောင်းအသစ် ဖန်တီးပြီးပါပြီ');
+    showToast('ကျောင်းအသစ်နှင့် Owner အကောင့်ကို တစ်ပါတည်း ဖန်တီးပြီးပါပြီ');
+  };
+
+  const handleConfirmDeleteOwner = async () => {
+    if (!deleteOwnerTarget) return;
+    const { school, owner } = deleteOwnerTarget;
+    if (deleteConfirmText.trim().toUpperCase() !== String(school.schoolCode || '').toUpperCase()) {
+      showToast(`အတည်ပြုရန် ကျောင်းကုဒ် ${school.schoolCode} ကို အတိအကျ ရိုက်ထည့်ပါ`, 'error');
+      return;
+    }
+    if (owner?.uid) {
+      await forceLogoutUser(owner.uid, mode);
+    }
+    await updateSchoolRecord(
+      school.id,
+      { status: 'deleted' },
+      currentUser,
+      `Founder confirmed two-step delete for ${school.name} & linked owner ${owner?.fullName || ''}`,
+      mode
+    );
+    setDeleteOwnerTarget(null);
+    setDeleteConfirmText('');
+    await refreshData();
+    showToast('Owner အကောင့်နှင့် ချိတ်ဆက်ထားသော ကျောင်းကို အတည်ပြု ၂ ဆင့်ဖြင့် Recycle Bin သို့ ရွှေ့ပြီးပါပြီ');
   };
 
   const handleToggleFounderFeature = async (school, featureKey) => {
@@ -217,6 +270,15 @@ export default function FounderPanel() {
               </div>
 
               <div className="flex items-center justify-between text-xs bg-slate-50 rounded-xl px-3.5 py-2.5 border border-slate-100">
+                <span className="text-slate-600 font-semibold">Linked Owner:</span>
+                <span className="font-bold text-slate-900">
+                  {(() => {
+                    const ow = (users || []).find((u) => u.schoolId === sc.id && u.role === 'owner');
+                    return ow ? `${ow.fullName} (${ow.phone || ow.email || ow.loginId})` : 'မချိတ်ဆက်ရသေး';
+                  })()}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs bg-slate-50 rounded-xl px-3.5 py-2.5 border border-slate-100">
                 <span className="text-slate-600 font-semibold">Founder Enabled Modules:</span>
                 <span className="font-extrabold text-indigo-700">{enabledCount} / {FEATURE_CATALOG.length} Modules ON</span>
               </div>
@@ -259,7 +321,11 @@ export default function FounderPanel() {
                       {sc.status === 'suspended' ? 'Activate' : 'Suspend'}
                     </button>
                     <button
-                      onClick={() => handleStatusChange(sc, 'deleted')}
+                      onClick={() => {
+                          const ow = (users || []).find((u) => u.schoolId === sc.id && u.role === 'owner');
+                          setDeleteOwnerTarget({ school: sc, owner: ow || null });
+                          setDeleteConfirmText('');
+                        }}
                       className="px-2.5 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold flex items-center gap-1"
                     >
                       <Trash2 className="w-3.5 h-3.5" /> Trash
@@ -462,6 +528,47 @@ export default function FounderPanel() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+      </Modal>
+      {/* Two-Step Confirm Delete Modal (Founder -> Linked Owner & School) */}
+      <Modal
+        open={Boolean(deleteOwnerTarget)}
+        onClose={() => { setDeleteOwnerTarget(null); setDeleteConfirmText(''); }}
+        title="⚠️ အတည်ပြုချက် (၂) ဆင့် — Owner အကောင့်နှင့် ကျောင်း ဖျက်ရန်"
+      >
+        {deleteOwnerTarget && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              <p className="font-extrabold">ကျောင်း: {deleteOwnerTarget.school.name}</p>
+              <p>ချိတ်ဆက်ထားသော Owner: {deleteOwnerTarget.owner?.fullName || 'မရှိပါ'}</p>
+              <p className="mt-1">
+                အတည်ပြုရန် အောက်ပါအကွက်ထဲတွင် ကျောင်းကုဒ် <b className="font-mono">{deleteOwnerTarget.school.schoolCode}</b> ကို အတိအကျ ရိုက်ထည့်ပါ။
+              </p>
+            </div>
+            <input
+              type="text"
+              placeholder={deleteOwnerTarget.school.schoolCode}
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              className="w-full px-3.5 py-2.5 border border-rose-300 rounded-xl text-sm font-mono font-bold"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => { setDeleteOwnerTarget(null); setDeleteConfirmText(''); }}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                မဖျက်တော့ပါ (Cancel)
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteOwner}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold"
+              >
+                အတည်ပြု၍ ဖျက်မည်
+              </button>
+            </div>
           </div>
         )}
       </Modal>

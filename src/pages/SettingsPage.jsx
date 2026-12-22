@@ -34,7 +34,8 @@ export default function SettingsPage() {
   const [cfg, setCfg] = useState(() => ({ ...(activeSchool?.config || {}) }));
   const [newCampus, setNewCampus] = useState({ name: '', code: '', address: '' });
   const [newBank, setNewBank] = useState({ method: 'KBZPay (KPay)', accountName: '', accountNumber: '' });
-  const [newUser, setNewUser] = useState({ fullName: '', loginId: '', password: '', role: 'teacher' });
+  const [newUser, setNewUser] = useState({ fullName: '', gmail: '', phone: '', loginId: '', password: '', role: 'operator' });
+  const [newGradeName, setNewGradeName] = useState('');
 
   if (!activeSchool) return null;
 

@@ -9,7 +9,7 @@ import {
   maskSensitive,
   normalizeMyanmarText
 } from '../utils/guardrails';
-import { upsertStudent, archiveStudent, saveMediaBlob, loadMediaBlob } from '../services/erpService';
+import { upsertStudent, archiveStudent, saveMediaBlob, loadMediaBlob, createLinkedUserAccount } from '../services/erpService';
 import { printStudentIdCard } from '../utils/printEngine';
 import Avatar from '../components/Avatar';
 import Modal from '../components/Modal';
@@ -40,7 +40,13 @@ export default function StudentsPage() {
     siblingDiscountPercent: 0,
     allergies: 'None',
     bloodGroup: '',
-    photoBlobId: null
+    photoBlobId: null,
+    createParentAcc: true,
+    parentGmail: '',
+    parentPassword: '',
+    createStudentAcc: false,
+    studentGmail: '',
+    studentPassword: ''
   };
   const [form, setForm] = useState(emptyForm);
 
