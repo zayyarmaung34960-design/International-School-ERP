@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Search, QrCode, Camera, Trash2, Edit3, Download } from 'lucide-react';
+import { Plus, Search, QrCode, Camera, Trash2, Edit3, Download, ArrowUpRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isFeatureActive } from '../config/features';
 import {
@@ -10,13 +10,13 @@ import {
   normalizeMyanmarText,
   hasMedicalAlert
 } from '../utils/guardrails';
-import { upsertStudent, archiveStudent, saveMediaBlob, loadMediaBlob, createLinkedUserAccount } from '../services/erpService';
+import { upsertStudent, archiveStudent, saveMediaBlob, loadMediaBlob, createLinkedUserAccount, linkStudentToExistingUser } from '../services/erpService';
 import { printStudentIdCard } from '../utils/printEngine';
 import Avatar from '../components/Avatar';
 import Modal from '../components/Modal';
 
 export default function StudentsPage() {
-  const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
+  const { activeSchool, activeSchoolId, activeCampusId, workspace, users, currentUser, mode, refreshData, showToast } = useApp();
   const [search, setSearch] = useState('');
   const [gradeFilter, setGradeFilter] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
@@ -49,9 +49,12 @@ export default function StudentsPage() {
     photoBlobId: null,
     createParentAcc: true,
     parentGmail: '',
+    parentLoginCode: '',
     parentPassword: '',
     createStudentAcc: false,
     studentGmail: '',
+    studentPhone: '',
+    studentLoginCode: '',
     studentPassword: ''
   };
   const [form, setForm] = useState(emptyForm);
@@ -62,7 +65,7 @@ export default function StudentsPage() {
     if (gradeFilter !== 'all' && s.grade !== gradeFilter) return false;
     if (search.trim()) {
       const q = normalizeMyanmarText(search).toLowerCase();
-      const hay = `${s.fullName}{hasMedicalAlert(s) ? ' ⚠️' : ''} ${s.englishName} ${s.studentCode} ${s.parentName} ${s.parentPhone}`.toLowerCase();
+      const hay = `${s.fullName} ${s.englishName} ${s.studentCode} ${s.parentName} ${s.parentPhone}`.toLowerCase();
       return hay.includes(q);
     }
     return true;
@@ -107,19 +110,96 @@ export default function StudentsPage() {
       }
       if (!photoPreview) blobId = null;
 
-      await upsertStudent(
+      // Strip auth-only fields so plaintext passwords are NEVER stored in student docs
+      const {
+        createParentAcc, parentGmail, parentLoginCode, parentPassword,
+        createStudentAcc, studentGmail, studentPhone, studentLoginCode, studentPassword,
+        ...cleanStudentForm
+      } = form;
+
+      const savedStudent = await upsertStudent(
         activeSchoolId,
         {
-          ...form,
+          ...cleanStudentForm,
           academicYear: activeSchool?.config?.academicYear || '2026-2027',
           photoBlobId: blobId
         },
         currentUser,
         mode
       );
+      const isNew = !form.id;
+      const warnings = [];
+      if (isNew && createParentAcc) {
+        const cleanParentPhone = String(form.parentPhone || '').replace(/[\s\-+()]/g, '');
+        const cleanParentGmail = String(parentGmail || '').trim().toLowerCase();
+        const existingParent = (users || []).find(
+          (u) =>
+            u.schoolId === activeSchoolId &&
+            u.role === 'parent' &&
+            ((cleanParentGmail && String(u.email || '').toLowerCase() === cleanParentGmail) ||
+              (cleanParentPhone && String(u.phone || '').replace(/[\s\-+()]/g, '') === cleanParentPhone))
+        );
+        if (existingParent) {
+          try {
+            await linkStudentToExistingUser(existingParent.uid, savedStudent.id, mode);
+            await upsertStudent(activeSchoolId, { ...savedStudent, parentUserId: existingParent.uid }, currentUser, mode);
+          } catch (err) {
+            warnings.push(`မိဘချိတ်ဆက်မှု: ${err?.message || err}`);
+          }
+        } else if ((cleanParentGmail || cleanParentPhone || parentLoginCode) && (parentPassword || '').trim().length >= 6) {
+          try {
+            const pAcc = await createLinkedUserAccount({
+              schoolId: activeSchoolId,
+              schoolCode: activeSchool?.schoolCode || 'INTL01',
+              loginId: parentLoginCode || cleanParentPhone || cleanParentGmail,
+              password: parentPassword.trim(),
+              fullName: form.parentName || `${form.fullName} မိဘ`,
+              role: 'parent',
+              phone: cleanParentPhone,
+              gmail: cleanParentGmail,
+              linkedStudentIds: [savedStudent.id],
+              mode
+            });
+            await upsertStudent(activeSchoolId, { ...savedStudent, parentUserId: pAcc.uid }, currentUser, mode);
+          } catch (err) {
+            warnings.push(`မိဘအကောင့်: ${err?.message || err}`);
+          }
+        } else {
+          warnings.push('မိဘအကောင့်ဖွင့်ရန် Gmail/Phone နှင့် Password (၆ လုံး+) ဖြည့်ရန် လိုအပ်ပါသည်');
+        }
+      }
+      if (isNew && createStudentAcc) {
+        const cleanStuGmail = String(studentGmail || '').trim().toLowerCase();
+        const cleanStuPhone = String(studentPhone || form.parentPhone || '').replace(/[\s\-+()]/g, '');
+        const stuCode = String(studentLoginCode || savedStudent.studentCode || '').trim();
+        if ((cleanStuGmail || cleanStuPhone || stuCode) && (studentPassword || '').trim().length >= 6) {
+          try {
+            await createLinkedUserAccount({
+              schoolId: activeSchoolId,
+              schoolCode: activeSchool?.schoolCode || 'INTL01',
+              loginId: stuCode,
+              password: studentPassword.trim(),
+              fullName: form.fullName,
+              role: 'student',
+              phone: cleanStuPhone,
+              gmail: cleanStuGmail,
+              linkedStudentIds: [savedStudent.id],
+              mode
+            });
+          } catch (err) {
+            warnings.push(`ကျောင်းသားအကောင့်: ${err?.message || err}`);
+          }
+        } else {
+          warnings.push('ကျောင်းသားအကောင့်ဖွင့်ရန် Password (၆ လုံး+) ဖြည့်ရန် လိုအပ်ပါသည်');
+        }
+      }
       await refreshData();
       setModalOpen(false);
-      showToast('ကျောင်းသားအချက်အလက် သိမ်းဆည်းပြီးပါပြီ');
+      if (warnings.length > 0) {
+        showToast(`ကျောင်းသားသိမ်းပြီး — သတိပေးချက်: ${warnings.join(' | ')}`, 'error');
+      } else {
+        showToast('ကျောင်းသားနှင့် ချိတ်ဆက်အကောင့်များကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ');
+      }
     } finally {
       setSaving(false);
     }
@@ -188,7 +268,20 @@ export default function StudentsPage() {
           >
             <Download className="w-4 h-4 text-emerald-600" /> Excel Export
           </button>
-          {['founder', 'owner', 'operator'].includes(currentUser?.role) && (
+          {['owner', 'operator'].includes(currentUser?.role) && (
+            <button
+              onClick={() => {
+                const grades = activeSchool?.config?.grades || [];
+                setPromoteFrom(grades[0] || '');
+                setPromoteTo(grades[1] || '');
+                setShowPromote(true);
+              }}
+              className="px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold flex items-center gap-1.5"
+            >
+              <ArrowUpRight className="w-4 h-4" /> Bulk Grade တိုးမည်
+            </button>
+          )}
+          {['owner', 'operator', 'teacher', 'receptionist'].includes(currentUser?.role) && (
             <button
               onClick={handleOpenAdd}
               className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
@@ -234,7 +327,7 @@ export default function StudentsPage() {
                   <span className="font-mono text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">
                     {stu.studentCode}
                   </span>
-                  <h3 className="font-extrabold text-sm text-slate-900 truncate mt-1">{stu.fullName}</h3>
+                  <h3 className="font-extrabold text-sm text-slate-900 truncate mt-1">{stu.fullName}{hasMedicalAlert(stu) ? ' ⚠️' : ''}</h3>
                   {stu.englishName && <p className="text-xs text-slate-500 truncate">{stu.englishName}</p>}
                 </div>
               </div>
@@ -258,9 +351,14 @@ export default function StudentsPage() {
               </div>
             </div>
 
-            {stu.allergies && stu.allergies !== 'None' && (
+            {hasMedicalAlert(stu) && (
               <div className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-lg">
-                ⚠️ Allergy: {stu.allergies}
+                ⚠️ Allergy / Medical Alert: {stu.allergies} {stu.bloodGroup ? `• Blood: ${stu.bloodGroup}` : ''}
+              </div>
+            )}
+            {(stu.authorizedPickupName || stu.authorizedPickupPhone) && (
+              <div className="text-[11px] font-semibold text-indigo-800 bg-indigo-50 border border-indigo-100 px-2.5 py-1.5 rounded-lg">
+                🧑‍🤝‍🧑 ကြိုခွင့်ရှိသူ: <b>{stu.authorizedPickupName || '-'}</b> {stu.authorizedPickupPhone ? `(${maskSensitive(stu.authorizedPickupPhone, maskPhone)})` : ''}
               </div>
             )}
 
@@ -271,7 +369,7 @@ export default function StudentsPage() {
               >
                 <QrCode className="w-3.5 h-3.5" /> Barcode ID Card
               </button>
-              {['founder', 'owner', 'operator'].includes(currentUser?.role) && (
+              {['owner', 'operator', 'teacher', 'receptionist'].includes(currentUser?.role) && (
                 <>
                   <button
                     onClick={() => handleOpenEdit(stu)}
@@ -435,6 +533,113 @@ export default function StudentsPage() {
             </div>
           </div>
 
+          {/* Authorized Pick-Up Person & Blood Group */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+            <input
+              placeholder="သွေးအမျိုးအစား (O+, A+...)"
+              value={form.bloodGroup || ''}
+              onChange={(e) => setForm({ ...form, bloodGroup: e.target.value })}
+              className="px-3 py-2 border border-slate-300 rounded-xl text-xs"
+            />
+            <input
+              placeholder="ကြိုခွင့်ရှိသူ အမည် (Authorized Pick-Up)"
+              value={form.authorizedPickupName || ''}
+              onChange={(e) => setForm({ ...form, authorizedPickupName: e.target.value })}
+              className="px-3 py-2 border border-slate-300 rounded-xl text-xs"
+            />
+            <input
+              type="tel"
+              placeholder="ကြိုခွင့်ရှိသူ ဖုန်းနံပါတ်"
+              value={form.authorizedPickupPhone || ''}
+              onChange={(e) => setForm({ ...form, authorizedPickupPhone: e.target.value })}
+              className="px-3 py-2 border border-slate-300 rounded-xl text-xs"
+            />
+          </div>
+
+          {/* Simultaneous Parent + Student Login Accounts (NO Self-Signup) */}
+          {!form.id && (
+            <div className="pt-3 border-t border-indigo-200 space-y-2.5 bg-indigo-50/50 p-3.5 rounded-xl">
+              <p className="text-xs font-extrabold text-indigo-900">
+                🔗 မိဘ + ကျောင်းသား Login အကောင့် တစ်ပါတည်း ချိတ်ဆက်ဖွင့်ပေးရန် (4-Method Login)
+              </p>
+              <label className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.createParentAcc)}
+                  onChange={(e) => setForm({ ...form, createParentAcc: e.target.checked })}
+                />
+                မိဘ (Parent) Login အကောင့် ဖွင့်/ချိတ်ဆက်မည် (ညီအစ်ကိုရှိလျှင် Gmail/Phone တူရုံဖြင့် ချိတ်မည်)
+              </label>
+              {form.createParentAcc && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="email"
+                    placeholder="မိဘ Gmail (Google Login)"
+                    value={form.parentGmail || ''}
+                    onChange={(e) => setForm({ ...form, parentGmail: e.target.value })}
+                    className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                  />
+                  <input
+                    placeholder="မိဘ Login Code (Optional)"
+                    value={form.parentLoginCode || ''}
+                    onChange={(e) => setForm({ ...form, parentLoginCode: e.target.value })}
+                    className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono"
+                  />
+                  <input
+                    type="password"
+                    placeholder="မိဘ Password (၆ လုံး+)"
+                    value={form.parentPassword || ''}
+                    onChange={(e) => setForm({ ...form, parentPassword: e.target.value })}
+                    className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                  />
+                </div>
+              )}
+
+              <label className="flex items-center gap-2 text-xs font-bold text-slate-800 pt-1">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.createStudentAcc)}
+                  onChange={(e) => setForm({ ...form, createStudentAcc: e.target.checked })}
+                />
+                ကျောင်းသား (Student) Login အကောင့် တစ်ပါတည်း ဖွင့်မည်
+              </label>
+              {form.createStudentAcc && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="email"
+                    placeholder="ကျောင်းသား Gmail (ရှိလျှင်)"
+                    value={form.studentGmail || ''}
+                    onChange={(e) => setForm({ ...form, studentGmail: e.target.value })}
+                    className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                  />
+                  <input
+                    type="tel"
+                    placeholder="ကျောင်းသား ဖုန်းနံပါတ်"
+                    value={form.studentPhone || ''}
+                    onChange={(e) => setForm({ ...form, studentPhone: e.target.value })}
+                    className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                  />
+                  <input
+                    placeholder="Student Login Code (Optional)"
+                    value={form.studentLoginCode || ''}
+                    onChange={(e) => setForm({ ...form, studentLoginCode: e.target.value })}
+                    className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono"
+                  />
+                  <input
+                    type="password"
+                    placeholder="ကျောင်းသား Password (၆ လုံး+)"
+                    value={form.studentPassword || ''}
+                    onChange={(e) => setForm({ ...form, studentPassword: e.target.value })}
+                    className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                  />
+                </div>
+              )}
+              <p className="text-[10px] text-slate-600">
+                * မိဘဖုန်းနံပါတ်ကို အပေါ်အကွက်တွင် ဖြည့်ထားပြီး ဖြစ်ပါသည်။ မိဘနှင့် ကျောင်းသားများ ကိုယ်တိုင် အကောင့်ဖွင့်ခွင့် ပိတ်ထားပါသည်။
+              </p>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border text-xs font-bold">
               Cancel
@@ -444,6 +649,47 @@ export default function StudentsPage() {
             </button>
           </div>
         </form>
+      </Modal>
+      {/* Bulk Grade Promotion Modal */}
+      <Modal open={showPromote} onClose={() => setShowPromote(false)} title="🎓 ပညာသင်နှစ်ကူး — အတန်းလိုက် Grade တိုးပေးရန်">
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-bold text-slate-700">မူလ Grade</label>
+              <select
+                value={promoteFrom}
+                onChange={(e) => setPromoteFrom(e.target.value)}
+                className="mt-1 w-full px-3 py-2 rounded-xl border text-sm"
+              >
+                {(activeSchool?.config?.grades || []).map((g) => <option key={g} value={g}>{g}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700">တိုးမြှင့်မည့် Grade</label>
+              <select
+                value={promoteTo}
+                onChange={(e) => setPromoteTo(e.target.value)}
+                className="mt-1 w-full px-3 py-2 rounded-xl border text-sm"
+              >
+                {(activeSchool?.config?.grades || []).map((g) => <option key={g} value={g}>{g}</option>)}
+              </select>
+            </div>
+          </div>
+          <p className="text-xs text-slate-600">
+            သက်ဆိုင်ရာကျောင်းသား အရေအတွက်: <b>{students.filter((s) => s.grade === promoteFrom).length} ဦး</b>
+          </p>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setShowPromote(false)} className="px-4 py-2 rounded-xl border text-xs font-bold">Cancel</button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleBulkPromote}
+              className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold"
+            >
+              {saving ? 'ပြောင်းနေသည်...' : 'Grade တိုးမည်'}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

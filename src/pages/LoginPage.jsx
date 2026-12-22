@@ -177,6 +177,9 @@ export default function LoginPage() {
               <KeyRound className="w-4 h-4" />
               <span>{submitting ? 'ဝင်ရောက်နေသည်...' : 'ID / Password ဖြင့် ဝင်မည်'}</span>
             </button>
+            <p className="text-[11px] text-center text-slate-500 pt-1">
+              * မိဘနှင့် ကျောင်းသားများ ကိုယ်တိုင် အကောင့်ဖွင့်ခွင့် (Self-Signup) မရှိပါ — ကျောင်း (သို့) ဆရာ/ဆရာမ ဖွင့်ပေးသော အကောင့်ဖြင့်သာ ဝင်ရောက်နိုင်ပါသည်။
+            </p>
           </form>
 
           {/* Instant 1-Tap Role Demo Launcher */}

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { QrCode, CheckCircle2, Clock, XCircle, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { normalizeScannerInput } from '../utils/barcode';
-import { markAttendanceRecord, saveHandoverBatch } from '../services/erpService';
+import { markAttendanceRecord, saveHandoverBatch, pushNotification } from '../services/erpService';
 import { hasMedicalAlert } from '../utils/guardrails';
 import Avatar from '../components/Avatar';
 
@@ -24,6 +24,9 @@ export default function AttendancePage() {
   const handleMark = async (student, status, extra = {}) => {
     const nowTime = new Date().toTimeString().slice(0, 5);
     const existing = attMap.get(student.id) || {};
+    const tsPatch = { ...extra };
+    if (extra.dropOffConfirmedByTeacher === true) tsPatch.dropOffTeacherTime = nowTime;
+    if (extra.pickUpConfirmedByTeacher === true) tsPatch.pickUpTeacherTime = nowTime;
     await markAttendanceRecord(
       activeSchoolId,
       {
@@ -36,11 +39,24 @@ export default function AttendancePage() {
         date,
         status: status || existing.status || 'present',
         checkInTime: existing.checkInTime || nowTime,
-        ...extra
+        ...tsPatch
       },
       currentUser,
       mode
     );
+    if (extra.dropOffConfirmedByTeacher === true) {
+      await pushNotification(activeSchoolId, {
+        title: `ကလေးလက်ခံပြီး — ${student.fullName}`,
+        body: `${currentUser?.fullName || 'ဆရာမ'} မှ ${nowTime} တွင် လက်ခံအတည်ပြုပြီးပါပြီ`,
+        targetRoles: ['parent', 'teacher']
+      }, mode);
+    } else if (extra.pickUpConfirmedByTeacher === true) {
+      await pushNotification(activeSchoolId, {
+        title: `ကလေးလွှဲအပ်ပြီး — ${student.fullName}`,
+        body: `${currentUser?.fullName || 'ဆရာမ'} မှ ${nowTime} တွင် လွှဲအပ်အတည်ပြုပြီးပါပြီ`,
+        targetRoles: ['parent', 'teacher']
+      }, mode);
+    }
     await refreshData();
   };
 
@@ -122,6 +138,11 @@ export default function AttendancePage() {
             submittedAt: new Date().toISOString()
           }, currentUser, mode);
           await refreshData();
+          await pushNotification(activeSchoolId, {
+            title: `${gradeName} လူစုံစာရင်း ရောက်ရှိပါပြီ`,
+            body: `${currentUser?.fullName || 'ဆရာမ'} မှ ${date} အတွက် ကလေး ${presentCnt}/${gradeStudents.length} စာရင်း ပေးပို့လိုက်ပါသည်`,
+            targetRoles: ['operator']
+          }, mode);
           showToast(`${gradeName} လူစုံစာရင်း Operator ထံ ပေးပို့ပြီးပါပြီ`);
         };
 
@@ -140,6 +161,11 @@ export default function AttendancePage() {
             submittedAt: new Date().toISOString()
           }, currentUser, mode);
           await refreshData();
+          await pushNotification(activeSchoolId, {
+            title: `အတန်းအားလုံး စာရင်းချုပ် (${date})`,
+            body: `Operator ${currentUser?.fullName || ''} မှ အတန်း ${submittedGrades.length}/${uniqueGrades.length} ၏ စာရင်းချုပ်ကို ပေးပို့လိုက်ပါသည်`,
+            targetRoles: ['owner']
+          }, mode);
           showToast('အတန်းအားလုံး၏ စာရင်းချုပ်ကို Owner ထံ ပေးပို့ပြီးပါပြီ');
         };
 
@@ -152,7 +178,7 @@ export default function AttendancePage() {
                 </h3>
                 <p className="text-[11px] text-indigo-700">
                   နေ့စွဲ: {date} • ပေးပို့ပြီးအတန်း: {submittedGrades.length} / {uniqueGrades.length}
-                  {ownerBatch ? ' • ✅ Owner ထံ ပေးပို့ပြီး' : ''}
+                  {ownerBatch ? ` • ✅ Owner ထံ ပေးပို့ပြီး (${ownerBatch.presentCount}/${ownerBatch.totalCount} ဦး — ${ownerBatch.submittedBy})` : ''}
                   {isFounder ? ' • 👁 Founder Read-Only' : ''}
                 </p>
               </div>
@@ -211,8 +237,18 @@ export default function AttendancePage() {
                       <div className="flex items-center gap-2.5">
                         <Avatar name={stu.fullName} blobId={stu.photoBlobId} size="sm" />
                         <div>
-                          <p className="font-bold text-slate-900">{stu.fullName}</p>
+                          <p className="font-bold text-slate-900">
+                            {stu.fullName}
+                            {hasMedicalAlert(stu) && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-extrabold">
+                                ⚠️ {stu.allergies}
+                              </span>
+                            )}
+                          </p>
                           <p className="text-[11px] text-slate-500 font-mono">{stu.studentCode} • {stu.grade}</p>
+                          {stu.authorizedPickupName && (
+                            <p className="text-[10px] text-indigo-700 font-bold">ကြိုခွင့်ရှိသူ: {stu.authorizedPickupName} ({stu.authorizedPickupPhone || '-'})</p>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -251,10 +287,12 @@ export default function AttendancePage() {
                         }`}
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        {rec?.dropOffConfirmedByTeacher ? 'ဆရာမ လက်ခံပြီး' : 'လက်ခံအတည်ပြုမည်'}
+                        {rec?.dropOffConfirmedByTeacher ? `ဆရာမ လက်ခံပြီး ${rec?.dropOffTeacherTime ? `(${rec.dropOffTeacherTime})` : ''}` : 'လက်ခံအတည်ပြုမည်'}
                       </button>
                       {rec?.dropOffConfirmedByParent && (
-                        <p className="text-[10px] text-indigo-600 font-bold mt-1">✓ မိဘ ပို့ပြီးကြောင်း အတည်ပြု</p>
+                        <p className="text-[10px] text-indigo-600 font-bold mt-1">
+                          ✓ မိဘ ပို့ပြီး {rec?.dropOffParentTime ? `(${rec.dropOffParentTime})` : ''}
+                        </p>
                       )}
                     </td>
                     <td className="p-3.5">
@@ -267,10 +305,12 @@ export default function AttendancePage() {
                         }`}
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        {rec?.pickUpConfirmedByTeacher ? 'လွှဲပေးပြီး' : 'ကလေးလွှဲအတည်ပြု'}
+                        {rec?.pickUpConfirmedByTeacher ? `လွှဲပေးပြီး ${rec?.pickUpTeacherTime ? `(${rec.pickUpTeacherTime})` : ''}` : 'ကလေးလွှဲအတည်ပြု'}
                       </button>
                       {rec?.pickUpConfirmedByParent && (
-                        <p className="text-[10px] text-emerald-600 font-bold mt-1">✓ မိဘ ကြိုပြီးကြောင်း အတည်ပြု</p>
+                        <p className="text-[10px] text-emerald-600 font-bold mt-1">
+                          ✓ မိဘ ကြိုပြီး {rec?.pickUpParentTime ? `(${rec.pickUpParentTime})` : ''}
+                        </p>
                       )}
                     </td>
                   </tr>

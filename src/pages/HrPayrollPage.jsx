@@ -22,7 +22,7 @@ export default function HrPayrollPage() {
   const [payStaff, setPayStaff] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(null);
 
-  const isAdmin = ['founder', 'owner', 'operator'].includes(currentUser?.role);
+  const isAdmin = ['owner', 'operator'].includes(currentUser?.role);
   const byCampus = (arr = []) =>
     activeCampusId === 'all' ? arr : arr.filter((x) => x.campusId === activeCampusId);
 
@@ -40,7 +40,6 @@ export default function HrPayrollPage() {
     fullName: '',
     position: 'Homeroom Teacher',
     campusId: activeSchool?.campuses?.[0]?.id || 'campus_ygn',
-    phone: '',
     paymentMethod: 'KBZPay (KPay)',
     paymentAccountName: '',
     paymentAccountNumber: '',
@@ -70,28 +69,41 @@ export default function HrPayrollPage() {
     if (photoPreview) {
       photoBlobId = await saveMediaBlob(activeSchoolId, photoPreview, mode);
     }
-    await upsertStaff(activeSchoolId, { ...staffForm, photoBlobId }, currentUser, mode);
-    if (staffForm.createLoginAcc && (staffForm.gmail || staffForm.phone || staffForm.loginCode) && (staffForm.password || '').trim().length >= 6) {
-      try {
-        await createLinkedUserAccount({
-          schoolId: activeSchoolId,
-          schoolCode: activeSchool?.schoolCode || 'INTL01',
-          loginId: staffForm.loginCode || staffForm.phone || staffForm.gmail,
-          password: staffForm.password.trim(),
-          fullName: staffForm.fullName,
-          role: staffForm.role || 'teacher',
-          phone: staffForm.phone || '',
-          gmail: staffForm.gmail || '',
-          campusId: 'all',
-          mode
-        });
-      } catch (err) {
-        showToast(err?.message || 'ဝန်ထမ်း Login အကောင့် ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
+    // Strip auth-only fields so plaintext password is NEVER stored in staff docs
+    const { password: staffPassword, createLoginAcc, loginCode, gmail, ...cleanStaff } = staffForm;
+    await upsertStaff(activeSchoolId, { ...cleanStaff, photoBlobId }, currentUser, mode);
+    if (createLoginAcc) {
+      if (!(gmail || staffForm.phone || loginCode)) {
+        showToast('ဝန်ထမ်းစာရင်းသိမ်းပြီး — Login အကောင့်ဖွင့်ရန် Gmail / ဖုန်းနံပါတ် / Code တစ်ခုခု ဖြည့်ပါ', 'error');
+      } else if ((staffPassword || '').trim().length < 6) {
+        showToast('ဝန်ထမ်းစာရင်းသိမ်းပြီး — Login Password အနည်းဆုံး ၆ လုံး ဖြည့်ရန် လိုပါသည်', 'error');
+      } else {
+        try {
+          await createLinkedUserAccount({
+            schoolId: activeSchoolId,
+            schoolCode: activeSchool?.schoolCode || 'INTL01',
+            loginId: loginCode || staffForm.phone || gmail,
+            password: staffPassword.trim(),
+            fullName: staffForm.fullName,
+            role: staffForm.role || 'teacher',
+            phone: staffForm.phone || '',
+            gmail: gmail || '',
+            campusId: cleanStaff.campusId || 'all',
+            mode
+          });
+        } catch (err) {
+          showToast(err?.message || 'ဝန်ထမ်း Login အကောင့် ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
+        }
       }
     }
     await refreshData();
     setShowAddStaff(false);
     setPhotoPreview(null);
+    setStaffForm({
+      role: 'teacher', gmail: '', phone: '', loginCode: '', password: '', createLoginAcc: true,
+      fullName: '', position: 'Homeroom Teacher', campusId: activeSchool?.campuses?.[0]?.id || 'campus_ygn',
+      paymentMethod: 'KBZPay (KPay)', paymentAccountName: '', paymentAccountNumber: '', baseSalaryMMK: 600000
+    });
     showToast('ဝန်ထမ်း/ဆရာ စာရင်းထည့်ပြီးပါပြီ');
   };
 
@@ -191,7 +203,7 @@ export default function HrPayrollPage() {
                 <Avatar name={st.fullName} blobId={st.photoBlobId} size="lg" />
                 <div className="min-w-0">
                   <h3 className="font-extrabold text-sm text-slate-900 truncate">{st.fullName}</h3>
-                  <p className="text-xs text-slate-500 truncate">{st.position}</p>
+                  <p className="text-xs text-slate-500 truncate">{st.position}{st.role ? ` • ${String(st.role).toUpperCase()}` : ''}</p>
                   <p className="text-xs font-extrabold text-emerald-700 mt-0.5">{formatMoney(st.baseSalaryMMK)} / လ</p>
                 </div>
               </div>
@@ -361,7 +373,7 @@ export default function HrPayrollPage() {
               className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
             >
               <option value="teacher">Teacher (ဆရာ/ဆရာမ)</option>
-              <option value="operator">App Operator / Admin (ကျောင်းစီမံသူ)</option>
+              {currentUser?.role === 'owner' && <option value="operator">App Operator / Admin (ကျောင်းစီမံသူ)</option>}
               <option value="accountant">Accountant (စာရင်းကိုင်)</option>
               <option value="receptionist">Receptionist (ဧည့်ကြို/ရုံးအုပ်)</option>
               <option value="driver">Ferry Driver (ကျောင်းကားမောင်း)</option>

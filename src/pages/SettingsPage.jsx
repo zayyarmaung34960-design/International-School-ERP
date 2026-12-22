@@ -37,7 +37,7 @@ export default function SettingsPage() {
   const [cfg, setCfg] = useState(() => ({ ...(activeSchool?.config || {}) }));
   const [newCampus, setNewCampus] = useState({ name: '', code: '', address: '' });
   const [newBank, setNewBank] = useState({ method: 'KBZPay (KPay)', accountName: '', accountNumber: '' });
-  const [newUser, setNewUser] = useState({ fullName: '', gmail: '', phone: '', loginId: '', password: '', role: 'operator' });
+  const [newUser, setNewUser] = useState(() => ({ fullName: '', gmail: '', phone: '', loginId: '', password: '', role: (currentUser?.role === 'owner') ? 'operator' : 'teacher' }));
   const [newGradeName, setNewGradeName] = useState('');
 
   if (!activeSchool) return null;
@@ -117,18 +117,24 @@ export default function SettingsPage() {
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
-    await createLinkedUserAccount({
-      schoolId: activeSchoolId,
-      schoolCode: activeSchool.schoolCode,
-      loginId: newUser.loginId,
-      password: newUser.password,
-      fullName: newUser.fullName,
-      role: newUser.role,
-      mode
-    });
-    await refreshData();
-    setNewUser({ fullName: '', loginId: '', password: '', role: 'teacher' });
-    showToast('အကောင့်အသစ် ဖန်တီးပြီးပါပြီ (လက်ရှိ Admin Logout မဖြစ်ပါ — Guardrail #4)');
+    try {
+      await createLinkedUserAccount({
+        schoolId: activeSchoolId,
+        schoolCode: activeSchool.schoolCode,
+        loginId: newUser.loginId || newUser.gmail || newUser.phone,
+        password: newUser.password,
+        fullName: newUser.fullName,
+        role: newUser.role,
+        gmail: newUser.gmail || '',
+        phone: newUser.phone || '',
+        mode
+      });
+      await refreshData();
+      setNewUser({ fullName: '', gmail: '', phone: '', loginId: '', password: '', role: isOwner ? 'operator' : 'teacher' });
+      showToast('အကောင့်အသစ် ဖန်တီးပြီးပါပြီ (Gmail / Phone / Code Login ၄ မျိုးလုံးဖြင့် ဝင်နိုင်ပါသည်)');
+    } catch (err) {
+      showToast(err?.message || 'အကောင့်ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
+    }
   };
 
   const schoolUsers = users.filter((u) => u.schoolId === activeSchoolId);
@@ -140,6 +146,38 @@ export default function SettingsPage() {
         <p className="text-xs text-slate-500">
           App Founder ခွင့်ပြုထားသော Function များကို School Owner နှင့် ခွင့်ပြုခံ Operator များမှ အဖွင့်/အပိတ်နှင့် စိတ်ကြိုက်ပြင်ဆင်နိုင်ပါသည်။
         </p>
+      </div>
+
+      {/* Self-Service Password Change Card */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h4 className="text-xs font-extrabold text-slate-900">🔑 မိမိအကောင့် Password ပြောင်းလဲရန်</h4>
+          <p className="text-[11px] text-slate-500">{currentUser?.fullName} ({role}) — Password ပြောင်းလျှင် Gmail/Phone/Code အားလုံးတွင် ပြောင်းလဲပါမည်</p>
+        </div>
+        <div className="flex gap-2 flex-1 min-w-[260px] max-w-md">
+          <input
+            type="password"
+            placeholder="Password အသစ် (အနည်းဆုံး ၆ လုံး)"
+            value={newOwnPw}
+            onChange={(e) => setNewOwnPw(e.target.value)}
+            className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-xs"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await changeOwnPasswordLive(newOwnPw);
+                setNewOwnPw('');
+                showToast('Password အသစ်ကို အောင်မြင်စွာ ပြောင်းလဲပြီးပါပြီ');
+              } catch (err) {
+                showToast(err?.message || 'Password ပြောင်းမရပါ — Logout လုပ်ပြီး ပြန်ဝင်စမ်းပါ', 'error');
+              }
+            }}
+            className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold shrink-0"
+          >
+            ပြောင်းမည်
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -304,11 +342,75 @@ export default function SettingsPage() {
                 <input type="number" disabled={!canEditConfig} value={cfg.libraryDailyFineMMK ?? 500} onChange={(e) => setCfg({ ...cfg, libraryDailyFineMMK: Number(e.target.value) })} className="mt-1 w-full px-3 py-2 rounded-xl border text-sm" />
               </div>
             </div>
-            {canEditConfig && (
-              <button type="submit" className="px-5 py-2.5 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
-                <Save className="w-4 h-4" /> သိမ်းဆည်းမည်
+            {/* Custom Grade Manager */}
+            <div className="pt-3 border-t border-slate-200 space-y-2.5">
+              <h4 className="text-xs font-extrabold text-slate-900">🎓 စိတ်ကြိုက် Grade / အတန်းများ စီမံရန် (Custom Grade Manager)</h4>
+              <div className="flex gap-2">
+                <input
+                  disabled={!canEditConfig}
+                  type="text"
+                  placeholder="Grade အသစ် (ဥပမာ- Playgroup / Year 7 / Pre-KG)"
+                  value={newGradeName}
+                  onChange={(e) => setNewGradeName(e.target.value)}
+                  className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-xs"
+                />
+                {canEditConfig && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const g = newGradeName.trim();
+                      if (!g) return;
+                      const list = Array.isArray(cfg.grades) ? cfg.grades : [];
+                      if (list.includes(g)) return;
+                      setCfg({ ...cfg, grades: [...list, g] });
+                      setNewGradeName('');
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold"
+                  >
+                    + ထည့်မည်
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(cfg.grades || []).map((g) => (
+                  <span key={g} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold">
+                    {g}
+                    {canEditConfig && (
+                      <button
+                        type="button"
+                        onClick={() => setCfg({ ...cfg, grades: (cfg.grades || []).filter((x) => x !== g) })}
+                        className="text-rose-600 font-extrabold"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-2">
+              {canEditConfig && (
+                <button type="submit" className="px-5 py-2.5 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
+                  <Save className="w-4 h-4" /> သိမ်းဆည်းမည်
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const stamp = new Date().toISOString().slice(0, 10);
+                  downloadJsonBackup(`${activeSchool.schoolCode || 'school'}_backup_${stamp}.json`, {
+                    exportedAt: new Date().toISOString(),
+                    school: activeSchool,
+                    workspace
+                  });
+                  showToast('ကျောင်းဒေတာ JSON Backup ဖိုင်ကို ဒေါင်းလုဒ်ဆွဲပြီးပါပြီ');
+                }}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
+              >
+                ⬇ JSON Backup ထုတ်မည်
               </button>
-            )}
+            </div>
           </form>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
@@ -371,7 +473,7 @@ export default function SettingsPage() {
               <div key={u.uid} className="p-3 rounded-xl bg-slate-50 border flex items-center justify-between gap-2 text-xs">
                 <div>
                   <p className="font-bold text-slate-900">{u.fullName}</p>
-                  <p className="text-slate-500 font-mono">{u.loginId} • <span className="uppercase font-bold text-indigo-700">{u.role}</span> • Session v{u.sessionVersion || 1}</p>
+                  <p className="text-slate-500 font-mono">{u.email || '-'} • {u.phone || '-'} • Code: {u.loginId} • <span className="uppercase font-bold text-indigo-700">{u.role}</span> • v{u.sessionVersion || 1}</p>
                 </div>
                 <button
                   onClick={async () => {
@@ -388,19 +490,26 @@ export default function SettingsPage() {
           </div>
 
           <form onSubmit={handleCreateUser} className="bg-white rounded-2xl border p-5 space-y-3">
-            <h3 className="font-extrabold text-sm">ဝန်ထမ်း/ဆရာ/မိဘ အကောင့်သစ် ဖွင့်ရန် (Secondary Auth)</h3>
-            <input required placeholder="အမည် (Full Name)" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} className="w-full px-3 py-2 rounded-xl border text-sm" />
-            <div className="grid grid-cols-2 gap-3">
-              <input required placeholder="Login ID" value={newUser.loginId} onChange={(e) => setNewUser({ ...newUser, loginId: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
-              <input required type="password" placeholder="Password (min 6)" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
+            <h3 className="font-extrabold text-sm">ဝန်ထမ်း / Operator / ဆရာ / မိဘ / ကျောင်းသား အကောင့်ဖွင့်ရန် (4-Method Login)</h3>
+            <input required placeholder="အမည် (Full Name) *" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} className="w-full px-3 py-2 rounded-xl border text-sm" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input type="email" placeholder="Gmail (Google Sign-In)" value={newUser.gmail || ''} onChange={(e) => setNewUser({ ...newUser, gmail: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
+              <input type="tel" placeholder="ဖုန်းနံပါတ် (09xxxxxxxxx)" value={newUser.phone || ''} onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
+              <input placeholder="Login Code (ဥပမာ- op1 / teacher1)" value={newUser.loginId || ''} onChange={(e) => setNewUser({ ...newUser, loginId: e.target.value })} className="px-3 py-2 rounded-xl border text-sm font-mono" />
+              <input required minLength={6} type="password" placeholder="Password (အနည်းဆုံး ၆ လုံး) *" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
             </div>
-            <select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="w-full px-3 py-2 rounded-xl border text-sm font-bold">
-              <option value="operator">Operator / Delegated Admin (Tier 3)</option>
-              <option value="teacher">Teacher / Staff</option>
-              <option value="parent">Parent</option>
-              {isFounder && <option value="owner">School Owner (Tier 2)</option>}
+            <select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="w-full px-3 py-2 rounded-xl border text-sm font-bold bg-white">
+              {STAFF_ROLE_CATALOG.filter((r) => isOwner || r.id !== 'operator').map((r) => (
+                <option key={r.id} value={r.id}>{r.label}</option>
+              ))}
             </select>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">Create User Account</button>
+            <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-100 text-[11px] text-indigo-900">
+              <b>လုပ်ပိုင်ခွင့်များ:</b>{' '}
+              {(STAFF_ROLE_CATALOG.find((r) => r.id === newUser.role)?.permissions || []).join(', ')}
+            </div>
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold">
+              Create User Account (Gmail + Phone + Code + PW)
+            </button>
           </form>
         </div>
       )}

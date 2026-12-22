@@ -2,24 +2,37 @@ import React, { useState, useEffect } from 'react';
 import {
   Shield,
   Plus,
-  Building2,
   Sliders,
   Trash2,
   RotateCcw,
   Calendar,
   CheckCircle2,
   Ban,
-  Edit3
+  Edit3,
+  Lock,
+  UserCheck
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { FEATURE_CATALOG } from '../config/features';
-import { createSchoolRecord, updateSchoolRecord, createLinkedUserAccount, forceLogoutUser, fetchGlobalAnnouncement, publishGlobalAnnouncement } from '../services/erpService';
+import {
+  createSchoolRecord,
+  updateSchoolRecord,
+  createLinkedUserAccount,
+  forceLogoutUser,
+  deleteOwnerUserAccount,
+  updateUserProfileRecord,
+  fetchGlobalAnnouncement,
+  publishGlobalAnnouncement
+} from '../services/erpService';
 import Modal from '../components/Modal';
 
 export default function FounderPanel() {
-  const { schools, users, currentUser, mode, refreshData, switchSchool, setActivePage, showToast } = useApp();
+  const { schools, users, currentUser, mode, refreshData, showToast } = useApp();
   const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
   const [editingSchool, setEditingSchool] = useState(null);
+  const [editingOwner, setEditingOwner] = useState(null);
   const [featureSchool, setFeatureSchool] = useState(null);
   const [tab, setTab] = useState('active');
   const [deleteOwnerTarget, setDeleteOwnerTarget] = useState(null);
@@ -36,7 +49,7 @@ export default function FounderPanel() {
     });
   }, [mode]);
 
-  const [form, setForm] = useState({
+  const emptyForm = {
     name: '',
     schoolCode: '',
     mainCampusName: 'Main Campus',
@@ -49,51 +62,73 @@ export default function FounderPanel() {
     ownerPhone: '',
     ownerLoginCode: 'owner',
     ownerPassword: ''
-  });
+  };
+  const [form, setForm] = useState(emptyForm);
 
-  const activeSchools = schools.filter((s) => s.status !== 'deleted');
-  const deletedSchools = schools.filter((s) => s.status === 'deleted');
+  const activeSchools = (schools || []).filter((s) => s.status !== 'deleted');
+  const deletedSchools = (schools || []).filter((s) => s.status === 'deleted');
   const displayed = tab === 'active' ? activeSchools : deletedSchools;
+  const ownerUsers = (users || []).filter((u) => u.role === 'owner');
 
   const handleCreateSchool = async (e) => {
     e.preventDefault();
-    if (!form.name.trim()) return;
-    const sc = await createSchoolRecord(form, currentUser, mode);
-    if (form.ownerPassword && form.ownerPassword.trim().length >= 6 && (form.ownerGmail || form.ownerPhone || form.ownerLoginCode)) {
+    setCreateError('');
+    if (!form.name.trim()) {
+      setCreateError('ကျောင်းအမည် (School Name) ဖြည့်သွင်းပါ။');
+      return;
+    }
+    if (!form.schoolCode.trim()) {
+      setCreateError('School Code ဖြည့်သွင်းပါ။');
+      return;
+    }
+    if (!form.ownerFullName.trim()) {
+      setCreateError('Owner အမည် ဖြည့်သွင်းပါ။');
+      return;
+    }
+    if (!form.ownerGmail.trim() && !form.ownerPhone.trim()) {
+      setCreateError('Owner Gmail သို့မဟုတ် ဖုန်းနံပါတ် အနည်းဆုံး တစ်ခု (နှစ်ခုလုံး ဖြည့်လျှင် အကောင်းဆုံး) ထည့်ပေးပါ။');
+      return;
+    }
+    if (String(form.ownerPassword || '').trim().length < 6) {
+      setCreateError('Owner Password သည် အနည်းဆုံး ၆ လုံး ရှိရပါမည်။');
+      return;
+    }
+
+    setCreating(true);
+    try {
+      const sc = await createSchoolRecord(form, currentUser, mode);
       try {
         await createLinkedUserAccount({
           schoolId: sc.id,
           schoolCode: sc.schoolCode,
-          loginId: form.ownerLoginCode || form.ownerGmail || form.ownerPhone,
+          loginId: form.ownerLoginCode.trim() || 'owner',
           password: form.ownerPassword.trim(),
-          fullName: form.ownerFullName || `${sc.name} Owner`,
+          fullName: form.ownerFullName.trim(),
           role: 'owner',
-          phone: form.ownerPhone || form.phone || '',
-          gmail: form.ownerGmail || '',
+          phone: form.ownerPhone.trim() || form.phone.trim(),
+          gmail: form.ownerGmail.trim(),
           campusId: 'all',
           mode
         });
-      } catch (err) {
-        showToast(err?.message || 'Owner အကောင့်ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
+      } catch (ownerErr) {
+        await refreshData();
+        setCreateError(`ကျောင်းဖွင့်ပြီးသော်လည်း Owner အကောင့် ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်: ${ownerErr?.message || ownerErr}`);
+        showToast(ownerErr?.message || 'Owner အကောင့်ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
+        setCreating(false);
+        return;
       }
+
+      await refreshData();
+      setShowCreate(false);
+      setForm(emptyForm);
+      showToast(`${sc.name} နှင့် Owner အကောင့် (${form.ownerGmail || form.ownerPhone}) ကို အောင်မြင်စွာ ဖန်တီးပြီးပါပြီ`);
+    } catch (err) {
+      const msg = err?.message || 'ကျောင်းအသစ် ဖွင့်လှစ်ရာတွင် အမှားဖြစ်ပါသည်';
+      setCreateError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setCreating(false);
     }
-    await refreshData();
-    setShowCreate(false);
-    setForm({
-      name: '',
-      schoolCode: '',
-      mainCampusName: 'Main Campus',
-      maxCampuses: 3,
-      subscriptionExpiry: '2027-12-31',
-      planTier: 'Enterprise Multi-Campus',
-      phone: '',
-      ownerFullName: '',
-      ownerGmail: '',
-      ownerPhone: '',
-      ownerLoginCode: 'owner',
-      ownerPassword: ''
-    });
-    showToast('ကျောင်းအသစ်နှင့် Owner အကောင့်ကို တစ်ပါတည်း ဖန်တီးပြီးပါပြီ');
   };
 
   const handleConfirmDeleteOwner = async () => {
@@ -103,20 +138,48 @@ export default function FounderPanel() {
       showToast(`အတည်ပြုရန် ကျောင်းကုဒ် ${school.schoolCode} ကို အတိအကျ ရိုက်ထည့်ပါ`, 'error');
       return;
     }
-    if (owner?.uid) {
-      await forceLogoutUser(owner.uid, mode);
+    try {
+      if (owner?.uid) {
+        await forceLogoutUser(owner.uid, mode);
+        await deleteOwnerUserAccount(owner.uid, school.schoolCode, owner, mode);
+      }
+      await updateSchoolRecord(
+        school.id,
+        { status: 'deleted' },
+        currentUser,
+        `Founder confirmed two-step delete for ${school.name} & linked owner ${owner?.fullName || ''}`,
+        mode
+      );
+      setDeleteOwnerTarget(null);
+      setDeleteConfirmText('');
+      await refreshData();
+      showToast('Owner အကောင့်နှင့် ကျောင်းသက်တမ်းကို အတည်ပြု ၂ ဆင့်ဖြင့် ဖျက်/ရပ်ဆိုင်းပြီးပါပြီ');
+    } catch (err) {
+      showToast(err?.message || 'ဖျက်သိမ်းရာတွင် အမှားဖြစ်ပါသည်', 'error');
     }
-    await updateSchoolRecord(
-      school.id,
-      { status: 'deleted' },
-      currentUser,
-      `Founder confirmed two-step delete for ${school.name} & linked owner ${owner?.fullName || ''}`,
-      mode
-    );
-    setDeleteOwnerTarget(null);
-    setDeleteConfirmText('');
-    await refreshData();
-    showToast('Owner အကောင့်နှင့် ချိတ်ဆက်ထားသော ကျောင်းကို အတည်ပြု ၂ ဆင့်ဖြင့် Recycle Bin သို့ ရွှေ့ပြီးပါပြီ');
+  };
+
+  const handleSaveOwnerEdit = async (e) => {
+    e.preventDefault();
+    if (!editingOwner) return;
+    const original = ownerUsers.find((u) => u.uid === editingOwner.uid) || editingOwner;
+    try {
+      await updateUserProfileRecord(
+        editingOwner.uid,
+        {
+          fullName: editingOwner.fullName,
+          phone: editingOwner.phone || '',
+          email: editingOwner.email || ''
+        },
+        original,
+        mode
+      );
+      await refreshData();
+      setEditingOwner(null);
+      showToast('Owner အချက်အလက် ပြင်ဆင်ပြီးပါပြီ (Password ကို Owner ကိုယ်တိုင် Settings မှ ပြောင်းလဲနိုင်ပါသည်)');
+    } catch (err) {
+      showToast(err?.message || 'Owner အချက်အလက် ပြင်မရပါ', 'error');
+    }
   };
 
   const handleToggleFounderFeature = async (school, featureKey) => {
@@ -133,7 +196,6 @@ export default function FounderPanel() {
       [featureKey]: {
         ...cur,
         founderEnabled: nextFounder,
-        // If Founder enables a module for the first time, turn ownerEnabled ON by default so Owner can use/toggle it immediately
         ownerEnabled: nextFounder ? true : false
       }
     };
@@ -144,7 +206,7 @@ export default function FounderPanel() {
       `Founder set feature [${featureKey}] = ${nextFounder ? 'ON' : 'OFF'}`,
       mode
     );
-    await refreshData(school.id);
+    await refreshData();
     setFeatureSchool({ ...school, featureFlags: updatedFlags });
     showToast(`${featureKey} ကို Founder မှ ${nextFounder ? 'ဖွင့်' : 'ပိတ်'}လိုက်ပါပြီ`);
   };
@@ -186,43 +248,39 @@ export default function FounderPanel() {
         schoolCode: editingSchool.schoolCode,
         maxCampuses: Number(editingSchool.maxCampuses) || 3,
         subscriptionExpiry: editingSchool.subscriptionExpiry,
-        planTier: editingSchool.planTier,
-        config: {
-          ...editingSchool.config,
-          allowOwnerEditConfig: editingSchool.config?.allowOwnerEditConfig !== false,
-          allowOperatorEditConfig: editingSchool.config?.allowOperatorEditConfig !== false
-        }
+        planTier: editingSchool.planTier
       },
       currentUser,
-      `Founder updated master school profile & delegation rules for ${editingSchool.name}`,
+      `Founder updated subscription metadata for ${editingSchool.name}`,
       mode
     );
-    await refreshData(editingSchool.id);
+    await refreshData();
     setEditingSchool(null);
-    showToast('ကျောင်းအချက်အလက် ပြင်ဆင်ပြီးပါပြီ');
+    showToast('ကျောင်း Subscription အချက်အလက် ပြင်ဆင်ပြီးပါပြီ');
   };
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-slate-900 to-indigo-950 text-white p-6 rounded-2xl shadow-lg">
         <div>
           <div className="inline-flex items-center gap-1.5 text-amber-400 text-xs font-extrabold uppercase tracking-wider">
-            <Shield className="w-4 h-4" /> Tier 1 Master Authority — App Founder
+            <Shield className="w-4 h-4" /> SaaS Vendor Only — App Founder
           </div>
           <h1 className="text-2xl font-extrabold mt-1">International School ERP — Founder Panel</h1>
           <p className="text-xs text-indigo-200 mt-1">
-            လစဉ်ကြေး/နှစ်စဉ်ကြေး စီမံခန့်ခွဲမှုနှင့် Owner အကောင့် ထိန်းချုပ်ခန်း — ကျောင်းတွင်းဒေတာများကို Founder ဝင်ကြည့်ခွင့် လုံးဝမရှိပါ
+            လစဉ်ကြေး/နှစ်စဉ်ကြေး စီမံခန့်ခွဲမှုနှင့် Owner အကောင့် ထိန်းချုပ်ခန်း — ကျောင်းတွင်းဒေတာများကို Founder ဝင်ကြည့်ခွင့် မရှိပါ
           </p>
         </div>
         <button
-          onClick={() => setShowCreate(true)}
+          onClick={() => { setCreateError(''); setShowCreate(true); }}
           className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm flex items-center gap-2 shadow"
         >
-          <Plus className="w-4 h-4" /> ကျောင်းအသစ် ဖွင့်မည်
+          <Plus className="w-4 h-4" /> ကျောင်းအသစ် + Owner ဖွင့်မည်
         </button>
       </div>
 
-      {/* SaaS Usage Metrics & Global Announcement Banner (Part 3) */}
+      {/* SaaS Usage Metrics & Global Announcement Banner */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-5 grid grid-cols-3 gap-3">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
@@ -232,8 +290,8 @@ export default function FounderPanel() {
             </p>
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <p className="text-[11px] font-bold text-slate-500">Total Users</p>
-            <p className="text-2xl font-extrabold text-slate-900 mt-1">{(users || []).length}</p>
+            <p className="text-[11px] font-bold text-slate-500">Linked Owners</p>
+            <p className="text-2xl font-extrabold text-slate-900 mt-1">{ownerUsers.length}</p>
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
             <p className="text-[11px] font-bold text-slate-500">Suspended</p>
@@ -298,10 +356,28 @@ export default function FounderPanel() {
         </button>
       </div>
 
+      {/* Empty state */}
+      {displayed.length === 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
+          <p className="text-sm font-bold text-slate-700">
+            {tab === 'active' ? 'Active ကျောင်း မရှိသေးပါ' : 'Recycle Bin ထဲတွင် ကျောင်း မရှိပါ'}
+          </p>
+          {tab === 'active' && (
+            <button
+              onClick={() => { setCreateError(''); setShowCreate(true); }}
+              className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" /> ပထမဆုံး ကျောင်း + Owner အကောင့် ဖွင့်မည်
+            </button>
+          )}
+        </div>
+      )}
+
       {/* School Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {displayed.map((sc) => {
           const enabledCount = FEATURE_CATALOG.filter((f) => sc.featureFlags?.[f.key]?.founderEnabled).length;
+          const owner = ownerUsers.find((u) => u.schoolId === sc.id);
           return (
             <div key={sc.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
               <div className="flex items-start justify-between gap-3">
@@ -324,89 +400,63 @@ export default function FounderPanel() {
                   </div>
                   <h3 className="text-lg font-extrabold text-slate-900 mt-1.5">{sc.name}</h3>
                   <p className="text-xs text-slate-500">
-                    {sc.planTier} • Campuses: {sc.campuses?.length || 1}/{sc.maxCampuses || 3} • Expiry: <b>{sc.subscriptionExpiry}</b>
+                    {sc.planTier} • Max Campuses: {sc.maxCampuses || 3} • Expiry: <b>{sc.subscriptionExpiry}</b>
                   </p>
                 </div>
                 <button
                   onClick={() => setEditingSchool(JSON.parse(JSON.stringify(sc)))}
                   className="p-2 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600"
-                  title="Edit School Master Settings"
+                  title="Edit Subscription Metadata"
                 >
                   <Edit3 className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="flex items-center justify-between text-xs bg-slate-50 rounded-xl px-3.5 py-2.5 border border-slate-100">
-                <span className="text-slate-600 font-semibold">Linked Owner:</span>
-                <span className="font-bold text-slate-900">
-                  {(() => {
-                    const ow = (users || []).find((u) => u.schoolId === sc.id && u.role === 'owner');
-                    return ow ? `${ow.fullName} (${ow.phone || ow.email || ow.loginId})` : 'မချိတ်ဆက်ရသေး';
-                  })()}
-                </span>
+              {/* Linked Owner Info */}
+              <div className="bg-slate-50 rounded-xl px-3.5 py-2.5 border border-slate-100 text-xs space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 font-bold flex items-center gap-1">
+                    <UserCheck className="w-3.5 h-3.5 text-indigo-600" /> Linked Owner Account
+                  </span>
+                  {owner && (
+                    <button
+                      onClick={() => setEditingOwner({ ...owner })}
+                      className="text-indigo-700 font-bold hover:underline text-[11px]"
+                    >
+                      Owner Info ပြင်ရန်
+                    </button>
+                  )}
+                </div>
+                {owner ? (
+                  <div className="text-slate-800 space-y-0.5">
+                    <p className="font-extrabold">{owner.fullName}</p>
+                    <p className="font-mono text-[11px] text-slate-600">
+                      Gmail: {owner.email || '-'} • Phone: {owner.phone || '-'} • Code: {owner.loginId || '-'}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-rose-600 font-bold">Owner အကောင့် မချိတ်ဆက်ရသေးပါ</p>
+                )}
               </div>
+
               <div className="flex items-center justify-between text-xs bg-slate-50 rounded-xl px-3.5 py-2.5 border border-slate-100">
                 <span className="text-slate-600 font-semibold">Founder Enabled Modules:</span>
                 <span className="font-extrabold text-indigo-700">{enabledCount} / {FEATURE_CATALOG.length} Modules ON</span>
               </div>
 
-                        <div className="pt-3 border-t border-slate-200 space-y-2.5">
-            <p className="text-xs font-extrabold text-indigo-800">
-              👤 ချိတ်ဆက်မည့် ကျောင်းပိုင်ရှင် (Owner) အကောင့် (4-Method Login)
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <input
-                placeholder="Owner အမည် (ဥပမာ- ဦးကျော်)"
-                value={form.ownerFullName || ''}
-                onChange={(e) => setForm({ ...form, ownerFullName: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
-              />
-              <input
-                type="email"
-                placeholder="Owner Gmail (Google Sign-In)"
-                value={form.ownerGmail || ''}
-                onChange={(e) => setForm({ ...form, ownerGmail: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
-              />
-              <input
-                type="tel"
-                placeholder="Owner ဖုန်းနံပါတ် (09xxxxxxxxx)"
-                value={form.ownerPhone || ''}
-                onChange={(e) => setForm({ ...form, ownerPhone: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
-              />
-              <input
-                placeholder="Owner Login Code (ဥပမာ- owner)"
-                value={form.ownerLoginCode || 'owner'}
-                onChange={(e) => setForm({ ...form, ownerLoginCode: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono"
-              />
-            </div>
-            <input
-              type="password"
-              placeholder="Owner Password (အနည်းဆုံး ၆ လုံး — 4 မျိုးလုံးဖြင့် ဝင်နိုင်)"
-              value={form.ownerPassword || ''}
-              onChange={(e) => setForm({ ...form, ownerPassword: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
-            />
-          </div>
-
-<div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   onClick={() => setFeatureSchool(sc)}
                   className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5"
                 >
-                  <Sliders className="w-3.5 h-3.5" /> Master ON/OFF Control
+                  <Sliders className="w-3.5 h-3.5" /> Plan Modules ON/OFF
                 </button>
-                <button
-                  onClick={async () => {
-                    await switchSchool(sc.id);
-                    setActivePage('dashboard');
-                  }}
-                  className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5"
+                <span
+                  className="px-3 py-2 rounded-xl bg-slate-100 text-slate-500 text-xs font-bold flex items-center gap-1.5 border border-slate-200"
+                  title="Privacy Lock: Founder cannot access internal school data"
                 >
-                  <Building2 className="w-3.5 h-3.5" /> ဝင်ကြည့်မည်
-                </button>
+                  <Lock className="w-3.5 h-3.5" /> ကျောင်းဒေတာ ပိတ်ထားသည်
+                </span>
                 {sc.status !== 'deleted' ? (
                   <>
                     <button
@@ -430,13 +480,12 @@ export default function FounderPanel() {
                     </button>
                     <button
                       onClick={() => {
-                          const ow = (users || []).find((u) => u.schoolId === sc.id && u.role === 'owner');
-                          setDeleteOwnerTarget({ school: sc, owner: ow || null });
-                          setDeleteConfirmText('');
-                        }}
+                        setDeleteOwnerTarget({ school: sc, owner: owner || null });
+                        setDeleteConfirmText('');
+                      }}
                       className="px-2.5 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold flex items-center gap-1"
                     >
-                      <Trash2 className="w-3.5 h-3.5" /> Trash
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
                     </button>
                   </>
                 ) : (
@@ -453,11 +502,22 @@ export default function FounderPanel() {
         })}
       </div>
 
-      {/* Create School Modal */}
-      <Modal open={showCreate} onClose={() => setShowCreate(false)} title="ကျောင်းအသစ် ဖွင့်လှစ်ရန်">
+      {/* Create School + Linked Owner Account Modal */}
+      <Modal
+        open={showCreate}
+        onClose={() => { setShowCreate(false); setCreateError(''); }}
+        title="ကျောင်းအသစ် + Owner အကောင့် တစ်ပါတည်း ဖွင့်လှစ်ရန်"
+        maxWidth="max-w-lg"
+      >
         <form onSubmit={handleCreateSchool} className="space-y-3.5">
+          {createError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 whitespace-pre-wrap">
+              ⚠️ {createError}
+            </div>
+          )}
+
           <div>
-            <label className="text-xs font-bold text-slate-700">ကျောင်းအမည် (School Name)</label>
+            <label className="text-xs font-bold text-slate-700">ကျောင်းအမည် (School Name) *</label>
             <input
               required
               value={form.name}
@@ -468,7 +528,7 @@ export default function FounderPanel() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-bold text-slate-700">School Code</label>
+              <label className="text-xs font-bold text-slate-700">School Code *</label>
               <input
                 required
                 value={form.schoolCode}
@@ -508,22 +568,93 @@ export default function FounderPanel() {
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-3">
-            <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 rounded-xl border text-xs font-bold">
+
+          {/* Linked Owner Account Creation Fields (ALL 4 LOGIN METHODS) */}
+          <div className="pt-3 border-t border-indigo-200 space-y-2.5 bg-indigo-50/50 p-3.5 rounded-xl">
+            <p className="text-xs font-extrabold text-indigo-900">
+              👤 ချိတ်ဆက်မည့် ကျောင်းပိုင်ရှင် (Owner) အကောင့် (4-Method Login)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="text-[11px] font-bold text-slate-700">Owner အမည် *</label>
+                <input
+                  required
+                  placeholder="ဥပမာ- ဦးကျော်"
+                  value={form.ownerFullName}
+                  onChange={(e) => setForm({ ...form, ownerFullName: e.target.value })}
+                  className="mt-0.5 w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-slate-700">Owner Gmail (Google Sign-In) *</label>
+                <input
+                  required
+                  type="email"
+                  placeholder="owner@gmail.com"
+                  value={form.ownerGmail}
+                  onChange={(e) => setForm({ ...form, ownerGmail: e.target.value })}
+                  className="mt-0.5 w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-slate-700">Owner ဖုန်းနံပါတ် *</label>
+                <input
+                  required
+                  type="tel"
+                  placeholder="09xxxxxxxxx"
+                  value={form.ownerPhone}
+                  onChange={(e) => setForm({ ...form, ownerPhone: e.target.value })}
+                  className="mt-0.5 w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-slate-700">Owner Login Code</label>
+                <input
+                  placeholder="owner"
+                  value={form.ownerLoginCode}
+                  onChange={(e) => setForm({ ...form, ownerLoginCode: e.target.value })}
+                  className="mt-0.5 w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-slate-700">Owner Password (အနည်းဆုံး ၆ လုံး) *</label>
+              <input
+                required
+                minLength={6}
+                type="password"
+                placeholder="•••••• (Gmail / Phone / Code သုံးမျိုးလုံးဖြင့် ဝင်နိုင်)"
+                value={form.ownerPassword}
+                onChange={(e) => setForm({ ...form, ownerPassword: e.target.value })}
+                className="mt-0.5 w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => { setShowCreate(false); setCreateError(''); }}
+              className="px-4 py-2 rounded-xl border text-xs font-bold"
+            >
               Cancel
             </button>
-            <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">
-              Create School
+            <button
+              type="submit"
+              disabled={creating}
+              className="px-5 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-60 text-white text-xs font-extrabold"
+            >
+              {creating ? 'ဖန်တီးနေသည်...' : 'Create School + Owner Account'}
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* Edit School Master Info Modal */}
+      {/* Edit School Subscription Metadata Modal */}
       <Modal
         open={Boolean(editingSchool)}
         onClose={() => setEditingSchool(null)}
-        title="Founder Master Edit — ကျောင်းအချက်အလက်နှင့် ပြင်ဆင်ခွင့်"
+        title="Subscription Metadata ပြင်ဆင်ရန်"
       >
         {editingSchool && (
           <form onSubmit={handleSaveSchoolEdit} className="space-y-3.5">
@@ -555,72 +686,89 @@ export default function FounderPanel() {
                 />
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2">
-              <p className="text-xs font-extrabold text-indigo-900">Delegated Config Editing Authority</p>
-              <label className="flex items-center justify-between text-xs font-semibold">
-                <span>School Owner အား စနစ်အချက်အလက် ပြင်ဆင်ခွင့်ပေးမည်</span>
-                <input
-                  type="checkbox"
-                  checked={editingSchool.config?.allowOwnerEditConfig !== false}
-                  onChange={(e) =>
-                    setEditingSchool({
-                      ...editingSchool,
-                      config: { ...editingSchool.config, allowOwnerEditConfig: e.target.checked }
-                    })
-                  }
-                  className="w-4 h-4 accent-indigo-600"
-                />
-              </label>
-              <label className="flex items-center justify-between text-xs font-semibold">
-                <span>Owner အောက်မှ Operator/Admin အား ခွင့်ပြုသမျှ ပြင်ဆင်ခွင့်ပေးမည်</span>
-                <input
-                  type="checkbox"
-                  checked={editingSchool.config?.allowOperatorEditConfig !== false}
-                  onChange={(e) =>
-                    setEditingSchool({
-                      ...editingSchool,
-                      config: { ...editingSchool.config, allowOperatorEditConfig: e.target.checked }
-                    })
-                  }
-                  className="w-4 h-4 accent-indigo-600"
-                />
-              </label>
-            </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setEditingSchool(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">
                 Cancel
               </button>
               <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">
-                Save Master Changes
+                Save Changes
               </button>
             </div>
           </form>
         )}
       </Modal>
 
-      {/* Tier-1 Founder Master Feature ON/OFF Drawer */}
+      {/* Edit Owner Profile Modal */}
+      <Modal
+        open={Boolean(editingOwner)}
+        onClose={() => setEditingOwner(null)}
+        title="Owner အကောင့် အချက်အလက် ပြင်ဆင်ရန်"
+      >
+        {editingOwner && (
+          <form onSubmit={handleSaveOwnerEdit} className="space-y-3">
+            <div>
+              <label className="text-xs font-bold text-slate-700">Owner အမည်</label>
+              <input
+                value={editingOwner.fullName || ''}
+                onChange={(e) => setEditingOwner({ ...editingOwner, fullName: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700">Gmail</label>
+              <input
+                type="email"
+                value={editingOwner.email || ''}
+                onChange={(e) => setEditingOwner({ ...editingOwner, email: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700">ဖုန်းနံပါတ်</label>
+              <input
+                type="tel"
+                value={editingOwner.phone || ''}
+                onChange={(e) => setEditingOwner({ ...editingOwner, phone: e.target.value })}
+                className="mt-1 w-full px-3 py-2 rounded-xl border text-sm"
+              />
+            </div>
+            <p className="text-[11px] text-slate-500">
+              မှတ်ချက်: Owner ကိုယ်တိုင် မိမိ Password ကို App ထဲရှိ "Password ပြောင်းရန်" မှ အချိန်မရွေး ပြောင်းလဲနိုင်ပါသည်။
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingOwner(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">
+                Cancel
+              </button>
+              <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">
+                Save Owner Info
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Master Feature Control Modal */}
       <Modal
         open={Boolean(featureSchool)}
         onClose={() => setFeatureSchool(null)}
-        title={`Tier 1 Master Feature Control — ${featureSchool?.name || ''}`}
-        subtitle="App Founder မှ ပိတ်ထားသော Function များကို School Owner နှင့် Operator များ ဖွင့်သုံး၍ မရပါ။"
-        maxWidth="max-w-3xl"
+        title={`Plan Modules ON/OFF — ${featureSchool?.name || ''}`}
+        maxWidth="max-w-2xl"
       >
         {featureSchool && (
           <div className="space-y-4">
-            {[1, 2, 3].map((phaseNum) => (
-              <div key={phaseNum} className="space-y-2">
-                <h4 className="text-xs font-extrabold uppercase tracking-wider text-indigo-700 bg-indigo-50 px-3 py-1.5 rounded-lg">
-                  Phase {phaseNum} {phaseNum === 1 ? '— Core Stable Modules' : phaseNum === 2 ? '— Operations Modules (Plug-in)' : '— Enterprise Modules (Plug-in)'}
+            {[1, 2, 3].map((phase) => (
+              <div key={phase} className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-indigo-700">
+                  Phase {phase} Modules
                 </h4>
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                  {FEATURE_CATALOG.filter((f) => f.phase === phaseNum).map((feat) => {
+                  {FEATURE_CATALOG.filter((f) => f.phase === phase).map((feat) => {
                     const isOn = Boolean(featureSchool.featureFlags?.[feat.key]?.founderEnabled);
                     return (
-                      <div key={feat.key} className="flex items-center justify-between gap-3 p-3.5 bg-white hover:bg-slate-50">
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-slate-900">{feat.labelMy}</p>
-                          <p className="text-xs text-slate-500">{feat.descMy}</p>
+                      <div key={feat.key} className="flex items-center justify-between gap-3 p-3 bg-white">
+                        <div>
+                          <p className="text-xs font-bold text-slate-900">{feat.labelMy}</p>
+                          <p className="text-[11px] text-slate-500">{feat.descMy}</p>
                         </div>
                         <button
                           onClick={() => handleToggleFounderFeature(featureSchool, feat.key)}
@@ -639,7 +787,8 @@ export default function FounderPanel() {
           </div>
         )}
       </Modal>
-      {/* Two-Step Confirm Delete Modal (Founder -> Linked Owner & School) */}
+
+      {/* Two-Step Confirm Delete Modal */}
       <Modal
         open={Boolean(deleteOwnerTarget)}
         onClose={() => { setDeleteOwnerTarget(null); setDeleteConfirmText(''); }}

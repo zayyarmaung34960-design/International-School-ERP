@@ -15,8 +15,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isFeatureActive } from '../config/features';
-import { formatMoney, copyToClipboard, compressImageToDataUrl } from '../utils/guardrails';
-import { markAttendanceRecord, submitPaymentProof, saveMediaBlob, loadMediaBlob } from '../services/erpService';
+import { formatMoney, copyToClipboard, compressImageToDataUrl, hasMedicalAlert } from '../utils/guardrails';
+import { markAttendanceRecord, submitPaymentProof, saveMediaBlob, loadMediaBlob, pushNotification } from '../services/erpService';
 import {
   issueGuardianGatePass,
   updateCanteenDailyLimit,
@@ -56,7 +56,7 @@ export default function ParentPortalPage() {
 
   const myIds = currentUser?.linkedStudentIds || [];
   const myChildren = (workspace.students || []).filter(
-    (s) => !s.isArchived && (myIds.length === 0 || myIds.includes(s.id))
+    (s) => !s.isArchived && myIds.includes(s.id)
   );
   const myChildIds = new Set(myChildren.map((c) => c.id));
   const myGrades = new Set(myChildren.map((c) => c.grade));
@@ -72,7 +72,9 @@ export default function ParentPortalPage() {
   const myReports = (workspace.gradeReports || []).filter((r) => myChildIds.has(r.studentId));
 
   const handleConfirmSync = async (child, field) => {
+    const nowTime = new Date().toTimeString().slice(0, 5);
     const existing = (workspace.attendance || []).find((a) => a.date === today && a.studentId === child.id) || {};
+    const timeField = field === 'dropOffConfirmedByParent' ? 'dropOffParentTime' : 'pickUpParentTime';
     await markAttendanceRecord(
       activeSchoolId,
       {
@@ -84,13 +86,19 @@ export default function ParentPortalPage() {
         campusId: child.campusId,
         date: today,
         status: existing.status || 'present',
-        [field]: true
+        [field]: true,
+        [timeField]: nowTime
       },
       currentUser,
       mode
     );
+    await pushNotification(activeSchoolId, {
+      title: field === 'dropOffConfirmedByParent' ? `ကျောင်းပို့ပြီး — ${child.fullName}` : `ကျောင်းကြိုပြီး — ${child.fullName}`,
+      body: `မိဘ ${currentUser?.fullName || ''} မှ ${nowTime} တွင် အတည်ပြုလိုက်ပါသည် (${child.grade})`,
+      targetRoles: ['teacher']
+    }, mode);
     await refreshData();
-    showToast(field === 'dropOffConfirmedByParent' ? 'ကျောင်းပို့ပြီးကြောင်း ဆရာမထံ Sync ပို့ပြီးပါပြီ' : 'ကလေးကြိုပြီးကြောင်း ဆရာမထံ Sync ပို့ပြီးပါပြီ');
+    showToast(field === 'dropOffConfirmedByParent' ? `ကျောင်းပို့ပြီး (${nowTime}) ဆရာမထံ Real-time ပို့ပြီးပါပြီ` : `ကလေးကြိုပြီး (${nowTime}) ဆရာမထံ Real-time ပို့ပြီးပါပြီ`);
   };
 
   const handleSubmitParentPayment = async (e) => {
@@ -221,11 +229,37 @@ export default function ParentPortalPage() {
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button onClick={() => handleConfirmSync(child, 'dropOffConfirmedByParent')} className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${att?.dropOffConfirmedByParent ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-600 text-white'}`}>
-                      <ShieldCheck className="w-4 h-4" /> {att?.dropOffConfirmedByParent ? 'ကျောင်းပို့ပြီး ✓' : 'ကျောင်းပို့ပြီး အတည်ပြု'}
+                      <ShieldCheck className="w-4 h-4" /> {att?.dropOffConfirmedByParent ? `ကျောင်းပို့ပြီး ${att?.dropOffParentTime ? `(${att.dropOffParentTime})` : '✓'}` : 'ကျောင်းပို့ပြီး အတည်ပြု'}
                     </button>
                     <button onClick={() => handleConfirmSync(child, 'pickUpConfirmedByParent')} className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${att?.pickUpConfirmedByParent ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-900 text-white'}`}>
-                      <ShieldCheck className="w-4 h-4" /> {att?.pickUpConfirmedByParent ? 'ကလေးကြိုပြီး ✓' : 'ကလေးကြိုပြီး အတည်ပြု'}
+                      <ShieldCheck className="w-4 h-4" /> {att?.pickUpConfirmedByParent ? `ကလေးကြိုပြီး ${att?.pickUpParentTime ? `(${att.pickUpParentTime})` : '✓'}` : 'ကလေးကြိုပြီး အတည်ပြု'}
                     </button>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-[11px] space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">ဆရာမ လက်ခံအတည်ပြု:</span>
+                      <span className={`font-bold ${att?.dropOffConfirmedByTeacher ? 'text-emerald-700' : 'text-slate-400'}`}>
+                        {att?.dropOffConfirmedByTeacher ? `✓ လက်ခံပြီး ${att?.dropOffTeacherTime ? `(${att.dropOffTeacherTime})` : ''}` : 'စောင့်ဆိုင်းနေသည်'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">ဆရာမ လွှဲအပ်အတည်ပြု:</span>
+                      <span className={`font-bold ${att?.pickUpConfirmedByTeacher ? 'text-indigo-700' : 'text-slate-400'}`}>
+                        {att?.pickUpConfirmedByTeacher ? `✓ လွှဲအပ်ပြီး ${att?.pickUpTeacherTime ? `(${att.pickUpTeacherTime})` : ''}` : 'စောင့်ဆိုင်းနေသည်'}
+                      </span>
+                    </div>
+                    {hasMedicalAlert(child) && (
+                      <p className="text-rose-700 font-bold pt-1">⚠️ Allergy Alert: {child.allergies}</p>
+                    )}
+                    {child.authorizedPickupName && (
+                      <p className="text-indigo-800 font-semibold">ကြိုခွင့်ရှိသူ: {child.authorizedPickupName} ({child.authorizedPickupPhone || '-'})</p>
+                    )}
+                    {(() => {
+                      const hb = (workspace.handoverBatches || []).find((b) => b.date === today && b.level === 'operator' && b.grade === child.grade);
+                      return hb ? (
+                        <p className="text-emerald-700 font-bold pt-0.5">✓ {child.grade} စာရင်း Operator ထံ ပေးပို့ပြီး</p>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
               );
