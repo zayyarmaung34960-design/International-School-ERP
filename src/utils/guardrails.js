@@ -308,3 +308,47 @@ export async function copyToClipboard(text) {
     return ok;
   }
 }
+
+// ================= v8 PRO GUARDRAILS (Part 1) =================
+/**
+ * Check school subscription expiry & grace period (7 days warning)
+ * Returns: { state: 'active' | 'expiring_soon' | 'expired' | 'suspended', daysLeft: number, readOnly: boolean }
+ */
+export function getSubscriptionStatus(school) {
+  if (!school) return { state: 'active', daysLeft: 365, readOnly: false };
+  if (school.status === 'deleted') return { state: 'suspended', daysLeft: 0, readOnly: true };
+  if (school.status === 'suspended') return { state: 'suspended', daysLeft: 0, readOnly: true };
+  if (!school.subscriptionExpiry) return { state: 'active', daysLeft: 365, readOnly: false };
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const exp = new Date(school.subscriptionExpiry);
+  exp.setHours(0, 0, 0, 0);
+  const daysLeft = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
+  if (daysLeft < 0) return { state: 'expired', daysLeft, readOnly: true };
+  if (daysLeft <= 7) return { state: 'expiring_soon', daysLeft, readOnly: false };
+  return { state: 'active', daysLeft, readOnly: false };
+}
+
+/**
+ * Returns true if student has non-trivial allergy or medical alert info
+ */
+export function hasMedicalAlert(student) {
+  if (!student) return false;
+  const a = String(student.allergies || '').trim().toLowerCase();
+  return Boolean(a && a !== 'none' && a !== 'မရှိ' && a !== '-');
+}
+
+/**
+ * Trigger instant client-side JSON backup download of current school workspace
+ */
+export function downloadJsonBackup(filename, dataObj) {
+  const blob = new Blob([JSON.stringify(dataObj, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename.endsWith('.json') ? filename : `${filename}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
