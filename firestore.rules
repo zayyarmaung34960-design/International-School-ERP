@@ -19,42 +19,72 @@ service cloud.firestore {
     function isSchoolWritable(schoolId) {
       return schoolData(schoolId).status != 'suspended' && schoolData(schoolId).status != 'deleted';
     }
-    // Strictly school-scoped members ONLY (App Founder is EXCLUDED from internal school data!)
+    // Strictly school-scoped members ONLY (App Founder has ZERO access to internal school data)
     function isSchoolMemberRead(schoolId) {
-      return hasUserDoc() && userDoc().schoolId == schoolId;
+      return hasUserDoc() && userDoc().role != 'founder' && userDoc().schoolId == schoolId;
     }
     function isSchoolMember(schoolId) {
-      return hasUserDoc() && userDoc().schoolId == schoolId && isSchoolWritable(schoolId);
+      return isSchoolMemberRead(schoolId) && isSchoolWritable(schoolId);
     }
     function isSchoolAdminRead(schoolId) {
-      return hasUserDoc() && userDoc().schoolId == schoolId && userDoc().role in ['owner', 'operator'];
+      return isSchoolMemberRead(schoolId) && userDoc().role in ['owner', 'operator'];
     }
     function isSchoolAdmin(schoolId) {
-      return hasUserDoc() && userDoc().schoolId == schoolId && userDoc().role in ['owner', 'operator'] && isSchoolWritable(schoolId);
+      return isSchoolAdminRead(schoolId) && isSchoolWritable(schoolId);
     }
     function isSchoolOwner(schoolId) {
-      return hasUserDoc() && userDoc().schoolId == schoolId && userDoc().role == 'owner';
+      return isSchoolMemberRead(schoolId) && userDoc().role == 'owner';
     }
     function isSchoolTeacher(schoolId) {
-      return hasUserDoc() && userDoc().schoolId == schoolId && userDoc().role == 'teacher' && isSchoolWritable(schoolId);
+      return isSchoolMemberRead(schoolId) && userDoc().role == 'teacher' && isSchoolWritable(schoolId);
+    }
+    function isBootstrapFounder(uid) {
+      return exists(/databases/$(database)/documents/config/bootstrap) &&
+        get(/databases/$(database)/documents/config/bootstrap).data.founderUid == uid;
     }
 
     // One-time first-user Founder bootstrap lock
     match /config/bootstrap {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && !exists(/databases/$(database)/documents/config/bootstrap);
+      allow create: if isSignedIn()
+        && !exists(/databases/$(database)/documents/config/bootstrap)
+        && request.resource.data.founderUid == request.auth.uid;
       allow update, delete: if false;
     }
 
-    // Global SaaS announcements (Founder writes; everyone reads)
+    // Global SaaS announcements (Founder writes; signed-in users read)
     match /config/announcements {
       allow read: if isSignedIn();
       allow create, update: if isFounder();
       allow delete: if false;
     }
 
+    // Founder platform-level logs (kept strictly separate from school private audit_logs)
+    match /platform_logs/{logId} {
+      allow read, create: if isFounder();
+      allow update, delete: if false;
+    }
+
+    // Unified login alias lookup (Gmail / Phone / SchoolCode+UserCode -> authEmail; NO password stored)
+    // Single-doc get allowed for sign-in resolution; bulk list blocked for privacy.
+    match /login_aliases/{aliasKey} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isSignedIn() && (
+        (isFounder() && request.resource.data.role == 'owner') ||
+        (isSchoolOwner(request.resource.data.schoolId) && request.resource.data.role != 'founder') ||
+        (isSchoolAdmin(request.resource.data.schoolId) && !(request.resource.data.role in ['founder', 'owner'])) ||
+        (isSchoolTeacher(request.resource.data.schoolId) && request.resource.data.role in ['parent', 'student'])
+      );
+      allow delete: if isFounder() && resource.data.role == 'owner';
+    }
+
     // Unified user profiles:
-    // - Founder can ONLY manage 'owner' accounts (and own founder doc) — NO access to teachers/parents/students/staff!
+    // - Founder ONLY manages 'owner' accounts (plus own founder doc). ZERO access to staff/parents/students.
+    // - NO self-signup for parents/students; only first-time bootstrap Founder can self-create founder doc.
+    // - Owner creates Operator / Teacher / Staff / Parent / Student (NOT founder).
+    // - Operator creates Teacher / Staff / Parent / Student (NOT founder/owner/operator).
+    // - Teacher creates Parent / Student ONLY, and may link sibling studentIds onto same-school Parent.
     match /users/{uid} {
       allow read: if isSignedIn() && (
         request.auth.uid == uid ||
@@ -62,29 +92,29 @@ service cloud.firestore {
         (hasUserDoc() && userDoc().role != 'founder' && resource.data.schoolId == userDoc().schoolId)
       );
       allow create: if isSignedIn() && (
+        (request.auth.uid == uid && request.resource.data.role == 'founder' && isBootstrapFounder(uid)) ||
         (isFounder() && request.resource.data.role == 'owner') ||
         (isSchoolOwner(request.resource.data.schoolId) && request.resource.data.role != 'founder') ||
-        (isSchoolAdmin(request.resource.data.schoolId) && !(request.resource.data.role in ['founder', 'owner'])) ||
+        (isSchoolAdmin(request.resource.data.schoolId) && !(request.resource.data.role in ['founder', 'owner', 'operator'])) ||
         (isSchoolTeacher(request.resource.data.schoolId) && request.resource.data.role in ['parent', 'student'])
       );
       allow update: if isSignedIn() && (
-        request.auth.uid == uid ||
-        (isFounder() && resource.data.role == 'owner') ||
-        isSchoolOwner(resource.data.schoolId) ||
-        (isSchoolAdmin(resource.data.schoolId) && !(resource.data.role in ['founder', 'owner']))
+        (request.auth.uid == uid && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'schoolId'])) ||
+        (isFounder() && resource.data.role == 'owner' && request.resource.data.role == 'owner') ||
+        (isSchoolOwner(resource.data.schoolId) && request.resource.data.role != 'founder') ||
+        (isSchoolAdmin(resource.data.schoolId) && !(resource.data.role in ['founder', 'owner', 'operator']) && !(request.resource.data.role in ['founder', 'owner', 'operator'])) ||
+        (isSchoolTeacher(resource.data.schoolId) && resource.data.role == 'parent' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['linkedStudentIds']))
       );
-      // Founder can delete ONLY linked owner accounts
       allow delete: if isFounder() && resource.data.role == 'owner';
     }
 
-    // School Subscription & Platform Metadata (Founder manages ONLY subscription/status/plan/featureFlags)
+    // School Subscription & Platform Metadata (Founder manages subscription/status/plan/featureFlags ONLY)
     match /schools/{schoolId} {
       allow read: if isFounder() || isSchoolMemberRead(schoolId);
       allow create, delete: if isFounder();
       allow update: if isFounder() || isSchoolAdmin(schoolId);
 
-      // ALL SUBCOLLECTIONS BELOW ARE 100% PRIVATE TO THE SCHOOL.
-      // App Founder has ZERO read and ZERO write access!
+      // ALL SUBCOLLECTIONS BELOW ARE PRIVATE TO THE SCHOOL (ZERO Founder read/write access).
 
       // Confidential Child Safeguarding Vault (Owner ONLY)
       match /safeguarding_cases/{caseId} {
@@ -93,7 +123,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Append-only immutable audit logs (Owner/Operator read; members create)
+      // Append-only immutable audit logs (Owner/Operator read; school members create)
       match /audit_logs/{logId} {
         allow read: if isSchoolAdminRead(schoolId);
         allow create: if isSchoolMemberRead(schoolId);
@@ -107,7 +137,7 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // Separate media_blobs collection for compressed photos & payment receipts
+      // Compressed photos & payment receipts
       match /media_blobs/{blobId} {
         allow read: if isSchoolMemberRead(schoolId);
         allow create: if isSchoolMember(schoolId);
@@ -134,7 +164,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // All operational collections (students, attendance, handover_batches, invoices, payments, staff, leaves, payrolls, etc.)
+      // Operational collections (students, attendance, handover_batches, invoices, payments, staff, leaves, payrolls, etc.)
       match /{subCol}/{docId} {
         allow read: if isSchoolMemberRead(schoolId);
         allow create, update: if isSchoolMember(schoolId);
