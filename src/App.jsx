@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import Layout from './components/Layout';
 import LoginPage from './pages/LoginPage';
@@ -23,13 +23,31 @@ import SafeguardingSenPage from './pages/SafeguardingSenPage';
 import ExpatEcaVisitorAlumniPage from './pages/ExpatEcaVisitorAlumniPage';
 
 function MainRouter() {
-  const { currentUser, activePage, loading, toast } = useApp();
+  const { currentUser, activePage, loading, setLoading, toast } = useApp();
+  const [showSkip, setShowSkip] = useState(false);
+
+  useEffect(() => {
+    if (!loading) {
+      setShowSkip(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowSkip(true), 2500);
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center gap-3">
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center gap-4 p-6 text-center">
         <div className="w-10 h-10 border-4 border-amber-400 border-t-transparent rounded-full animate-spin" />
         <p className="text-sm font-bold tracking-wide">Loading International School ERP...</p>
+        {showSkip && (
+          <button
+            onClick={() => setLoading(false)}
+            className="mt-2 px-4 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold hover:bg-amber-300 transition"
+          >
+            Login မျက်နှာပြင် ချက်ချင်းဖွင့်မည် (Open Login)
+          </button>
+        )}
       </div>
     );
   }
