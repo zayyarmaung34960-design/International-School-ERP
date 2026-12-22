@@ -38,6 +38,7 @@ const EMPTY_WORKSPACE = {
   timetable: [],
   homeworks: [],
   ptcSlots: [],
+  handoverBatches: [],
   gradeReports: [],
   makerCheckerRequests: [],
   securityDeposits: [],
@@ -290,8 +291,14 @@ export function AppProvider({ children }) {
     }
     // Demo credential lookup fallback
     const { users: uList, schools: scList } = await fetchAllSchoolsAndUsers('demo');
-    const found = uList.find((u) => u.loginId.toLowerCase() === loginId.trim().toLowerCase());
-    if (!found) throw new Error('Demo ID မှားနေပါသည် (owner / operator / teacher1 / parent1 / founder)');
+    const q = loginId.trim().toLowerCase();
+    const qDigits = loginId.replace(/[\s\-+()]/g, '');
+    const found = uList.find((u) =>
+      String(u.loginId || '').toLowerCase() === q ||
+      String(u.email || '').toLowerCase() === q ||
+      (qDigits.length >= 6 && String(u.phone || '').replace(/[\s\-+()]/g, '') === qDigits)
+    );
+    if (!found) throw new Error('Demo ID / Gmail / Phone မှားနေပါသည် (owner / operator / teacher1 / parent1 / student1)');
     setMode('demo');
     setCurrentUser(found);
     const scId = found.schoolId || scList[0]?.id;
