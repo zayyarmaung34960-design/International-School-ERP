@@ -7,7 +7,8 @@ import {
   formatMoney,
   exportRowsToExcelCSV,
   maskSensitive,
-  normalizeMyanmarText
+  normalizeMyanmarText,
+  hasMedicalAlert
 } from '../utils/guardrails';
 import { upsertStudent, archiveStudent, saveMediaBlob, loadMediaBlob, createLinkedUserAccount } from '../services/erpService';
 import { printStudentIdCard } from '../utils/printEngine';
@@ -21,6 +22,9 @@ export default function StudentsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [photoPreview, setPhotoPreview] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [showPromote, setShowPromote] = useState(false);
+  const [promoteFrom, setPromoteFrom] = useState('');
+  const [promoteTo, setPromoteTo] = useState('');
 
   const allowPhotos = isFeatureActive(activeSchool, 'optional_photos');
   const maskPhone = currentUser?.role === 'teacher';
@@ -40,6 +44,8 @@ export default function StudentsPage() {
     siblingDiscountPercent: 0,
     allergies: 'None',
     bloodGroup: '',
+    authorizedPickupName: '',
+    authorizedPickupPhone: '',
     photoBlobId: null,
     createParentAcc: true,
     parentGmail: '',
@@ -56,7 +62,7 @@ export default function StudentsPage() {
     if (gradeFilter !== 'all' && s.grade !== gradeFilter) return false;
     if (search.trim()) {
       const q = normalizeMyanmarText(search).toLowerCase();
-      const hay = `${s.fullName} ${s.englishName} ${s.studentCode} ${s.parentName} ${s.parentPhone}`.toLowerCase();
+      const hay = `${s.fullName}{hasMedicalAlert(s) ? ' ⚠️' : ''} ${s.englishName} ${s.studentCode} ${s.parentName} ${s.parentPhone}`.toLowerCase();
       return hay.includes(q);
     }
     return true;
@@ -141,6 +147,31 @@ export default function StudentsPage() {
         s.allergies
       ])
     );
+  };
+
+  const handleBulkPromote = async () => {
+    if (!promoteFrom || !promoteTo || promoteFrom === promoteTo) {
+      showToast('မူလ Grade နှင့် ပြောင်းမည့် Grade ကို မတူအောင် ရွေးပါ', 'error');
+      return;
+    }
+    const targets = students.filter((s) => !s.isArchived && s.grade === promoteFrom);
+    if (targets.length === 0) {
+      showToast(`${promoteFrom} တွင် ကျောင်းသားမရှိပါ`, 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      for (const s of targets) {
+        await upsertStudent(activeSchoolId, { ...s, grade: promoteTo }, currentUser, mode);
+      }
+      await refreshData();
+      setShowPromote(false);
+      showToast(`${promoteFrom} မှ ကျောင်းသား ${targets.length} ဦးကို ${promoteTo} သို့ တိုးပြီးပါပြီ`);
+    } catch (err) {
+      showToast(err?.message || 'Grade တိုးရာတွင် အမှားဖြစ်ပါသည်', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

@@ -3,6 +3,7 @@ import { QrCode, CheckCircle2, Clock, XCircle, ShieldCheck } from 'lucide-react'
 import { useApp } from '../context/AppContext';
 import { normalizeScannerInput } from '../utils/barcode';
 import { markAttendanceRecord, saveHandoverBatch } from '../services/erpService';
+import { hasMedicalAlert } from '../utils/guardrails';
 import Avatar from '../components/Avatar';
 
 export default function AttendancePage() {

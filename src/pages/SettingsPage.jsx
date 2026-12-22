@@ -15,9 +15,10 @@ import { FEATURE_CATALOG } from '../config/features';
 import { updateSchoolRecord, createLinkedUserAccount, forceLogoutUser } from '../services/erpService';
 import { triggerRawBtTestPrint } from '../utils/printEngine';
 import { normalizeScannerInput } from '../utils/barcode';
+import { downloadJsonBackup } from '../utils/guardrails';
 
 export default function SettingsPage() {
-  const { activeSchool, activeSchoolId, users, currentUser, mode, refreshData, handleResetDemo, showToast } = useApp();
+  const { activeSchool, activeSchoolId, users, workspace, currentUser, mode, refreshData, handleResetDemo, showToast } = useApp();
   const [tab, setTab] = useState('features'); // 'features' | 'config' | 'campuses' | 'users' | 'hardware'
   const [scannerTest, setScannerTest] = useState('');
 
