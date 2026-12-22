@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { collection, doc, getDoc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '../firebase';
 import { TRANSLATIONS } from '../i18n/translations';
 import {
@@ -110,7 +110,9 @@ export function AppProvider({ children }) {
         useProfile?.schoolId ||
         ((scList || []).some((s) => s.id === activeSchoolId) ? activeSchoolId : scList?.[0]?.id || null);
 
-      if (chosenSchoolId) {
+      if (useProfile?.role === 'founder' && useMode === 'live') {
+        setWorkspace(EMPTY_WORKSPACE);
+      } else if (chosenSchoolId) {
         setActiveSchoolId(chosenSchoolId);
         const ws = await fetchSchoolWorkspace(chosenSchoolId, useMode, useProfile?.role);
         if (ws) setWorkspace(ws);
@@ -230,6 +232,61 @@ export function AppProvider({ children }) {
     );
     return () => unsub();
   }, [mode, currentUser?.uid]);
+
+  // Real-time Live Sync for Parent <-> Teacher -> Operator -> Owner Handover & Notifications
+  useEffect(() => {
+    if (mode !== 'live' || !isFirebaseConfigured() || !db || !currentUser?.uid || !currentUser?.schoolId) return;
+    if (currentUser.role === 'founder') return;
+    const scId = currentUser.schoolId;
+    const today = new Date().toISOString().slice(0, 10);
+
+    const unsubAtt = onSnapshot(
+      query(collection(db, 'schools', scId, 'attendance'), where('date', '==', today)),
+      (snap) => {
+        const todayRows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setWorkspace((prev) => ({
+          ...prev,
+          attendance: [
+            ...todayRows,
+            ...(prev.attendance || []).filter((a) => a.date !== today)
+          ]
+        }));
+      },
+      () => {}
+    );
+
+    const unsubHb = onSnapshot(
+      query(collection(db, 'schools', scId, 'handover_batches'), where('date', '==', today)),
+      (snap) => {
+        const todayHb = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setWorkspace((prev) => ({
+          ...prev,
+          handoverBatches: [
+            ...todayHb,
+            ...(prev.handoverBatches || []).filter((b) => b.date !== today)
+          ]
+        }));
+      },
+      () => {}
+    );
+
+    const unsubNotif = onSnapshot(
+      query(collection(db, 'schools', scId, 'notifications'), limit(30)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        setWorkspace((prev) => ({ ...prev, notifications: list }));
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubAtt();
+      unsubHb();
+      unsubNotif();
+    };
+  }, [mode, currentUser?.uid, currentUser?.schoolId, currentUser?.role]);
 
   const loginDemoRole = async (role) => {
     try {
