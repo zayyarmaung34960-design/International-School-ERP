@@ -45,7 +45,7 @@ export default function LoginPage() {
         <div className="lg:col-span-6 text-white space-y-5 p-2">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs font-bold">
             <Shield className="w-3.5 h-3.5 text-amber-400" />
-            <span>Phase 1 Core Stable • 12 Enterprise Guardrails</span>
+            <span>Phase 1 + 2 + 3 Complete • Enterprise Edition</span>
           </div>
           <div className="flex items-center gap-3">
             <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-500 flex items-center justify-center shadow-xl">
@@ -93,7 +93,7 @@ export default function LoginPage() {
           </div>
 
           {error && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 whitespace-pre-wrap break-words">
               {error}
             </div>
           )}
@@ -106,7 +106,7 @@ export default function LoginPage() {
               className="w-full py-3 px-4 rounded-xl border-2 border-slate-200 hover:border-indigo-500 hover:bg-indigo-50/40 font-bold text-sm text-slate-800 flex items-center justify-center gap-2 transition"
             >
               <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-xs font-extrabold flex items-center justify-center">G</span>
-              <span>Google Account ဖြင့် ဝင်မည် (Founder / Linked Staff)</span>
+              <span>Google Account ဖြင့် ဝင်မည် (Native APK & Web)</span>
             </button>
           )}
 
