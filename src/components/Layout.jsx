@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Building2,
   LayoutDashboard,
@@ -29,6 +29,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isFeatureActive } from '../config/features';
+import { getSubscriptionStatus } from '../utils/guardrails';
+import { fetchGlobalAnnouncement } from '../services/erpService';
 import Avatar from './Avatar';
 
 export default function Layout({ children }) {
@@ -55,6 +57,12 @@ export default function Layout({ children }) {
   const [showNotifs, setShowNotifs] = useState(false);
 
   const role = currentUser?.role || 'owner';
+  const subStatus = getSubscriptionStatus(activeSchool);
+  const [globalAnnouncement, setGlobalAnnouncement] = useState(null);
+
+  useEffect(() => {
+    fetchGlobalAnnouncement(mode).then((d) => setGlobalAnnouncement(d));
+  }, [mode, activeSchoolId]);
   const unreadNotifs = (workspace.notifications || []).filter(
     (n) => !n.read && (!n.targetRoles || n.targetRoles.includes(role))
   );
@@ -395,7 +403,23 @@ export default function Layout({ children }) {
 
         {/* Page Content */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto pb-20 lg:pb-8">
-          {children}
+          {/* Global Announcement & Subscription Status Banners (Part 3) */}
+        {globalAnnouncement?.active && globalAnnouncement?.message && (
+          <div className="mb-3 px-4 py-2.5 rounded-xl bg-indigo-900 text-white text-xs font-bold flex items-center justify-between gap-2 shadow-sm">
+            <span>📢 {globalAnnouncement.message}</span>
+          </div>
+        )}
+        {activeSchool && role !== 'founder' && subStatus.state === 'expiring_soon' && (
+          <div className="mb-3 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
+            ⚠️ ကျောင်းသုံးစွဲခွင့် သက်တမ်းကုန်ဆုံးရန် <b>{subStatus.daysLeft} ရက်</b> သာ လိုပါတော့သည်။ သက်တမ်းတိုးရန် App Founder ကို ဆက်သွယ်ပါ။
+          </div>
+        )}
+        {activeSchool && role !== 'founder' && subStatus.readOnly && (
+          <div className="mb-3 px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-extrabold">
+            🔒 ကျောင်းသက်တမ်းကုန်ဆုံးနေပါသည် (သို့မဟုတ် ရပ်ဆိုင်းထားသည်) — ဒေတာများကို မဖျက်ဘဲ Read-Only Mode (ကြည့်ခွင့်သာ) အဖြစ် ယာယီပိတ်ထားပါသည်။
+          </div>
+        )}
+        {children}
         </main>
       </div>
     </div>
