@@ -8,14 +8,11 @@ import {
 } from 'firebase/firestore';
 
 /**
- * =========================================================================
- * INTERNATIONAL SCHOOL ERP — LIVE FIREBASE CONFIGURATION (CONFIGURED)
- * Project: international-school-erp
- * =========================================================================
+ * INTERNATIONAL SCHOOL ERP — LIVE FIREBASE CONFIGURATION (NETLIFY AUTH PROXY)
  */
 export const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyApqxZV6X6M9msgpW-yTwlRlTzKWUFPcMM',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'international-school-erp.firebaseapp.com',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'intl-school-erp-mm.netlify.app',
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'international-school-erp',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'international-school-erp.firebasestorage.app',
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '956611570650',
@@ -52,10 +49,6 @@ if (isFirebaseConfigured()) {
   }
 }
 
-/**
- * Guardrail #4: Secondary Firebase Auth Instance
- * Prevents current Owner/Operator from being logged out when creating new Teacher/Parent accounts.
- */
 export function getSecondaryAuth() {
   if (!isFirebaseConfigured()) return null;
   const secondaryName = 'SecondaryAccountCreator';
