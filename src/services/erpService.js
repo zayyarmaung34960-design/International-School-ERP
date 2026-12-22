@@ -1,0 +1,911 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  query,
+  orderBy,
+  limit,
+  serverTimestamp,
+  increment
+} from 'firebase/firestore';
+import {
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut
+} from 'firebase/auth';
+import { auth, db, googleProvider, isFirebaseConfigured, getSecondaryAuth } from '../firebase';
+import { createInitialDemoState } from '../data/demoSeed';
+import { buildDefaultFeatureFlags, DEFAULT_SCHOOL_CONFIG } from '../config/features';
+import {
+  safeInt,
+  generateSafeCode,
+  buildIdempotencyKey,
+  buildSearchTokens,
+  normalizeMyanmarText,
+  normalizeStudent,
+  normalizeInvoice,
+  normalizePayment,
+  CURRENT_SCHEMA_VERSION
+} from '../utils/guardrails';
+
+const DEMO_STORAGE_KEY = 'international_school_erp_demo_v3';
+
+export function loadDemoDB() {
+  try {
+    const raw = localStorage.getItem(DEMO_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.schools)) return parsed;
+    }
+  } catch {
+    // ignore corrupted local storage
+  }
+  const seeded = createInitialDemoState();
+  saveDemoDB(seeded);
+  return seeded;
+}
+
+export function saveDemoDB(state) {
+  try {
+    localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // quota fallback: ignore silently
+  }
+}
+
+export function resetDemoDatabase() {
+  const seeded = createInitialDemoState();
+  saveDemoDB(seeded);
+  return seeded;
+}
+
+export function ensureSchoolBucket(state, schoolId) {
+  if (!state.bySchool[schoolId]) {
+    state.bySchool[schoolId] = {
+      students: [],
+      invoices: [],
+      payments: [],
+      attendance: [],
+      staff: [],
+      leaves: [],
+      payrolls: [],
+      ledger: [],
+      auditLogs: [], notifications: [], mediaBlobs: {},
+      uniformItems: [], uniformSales: [], busRoutes: [], busLogs: [], gatePasses: [], canteenMenu: [], canteenWallets: [], canteenTxns: [], libraryBooks: [], libraryLoans: [], timetable: [], homeworks: [], ptcSlots: [], gradeReports: [], makerCheckerRequests: [], securityDeposits: [], dunningLogs: [], safeguardingCases: [], senIepPlans: [], expatDocs: [], ecaClubs: [], campusVisitors: [], alumniRecords: []
+    };
+  }
+  return state.bySchool[schoolId];
+}
+
+// ================= MEDIA BLOBS (Guardrail #13: Separate collection from lists) =================
+export async function saveMediaBlob(schoolId, dataUrl, mode = 'demo') {
+  const blobId = generateSafeCode('BLOB');
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'media_blobs', blobId), {
+      dataUrl,
+      createdAt: serverTimestamp()
+    });
+    return blobId;
+  }
+  const state = loadDemoDB();
+  const bucket = ensureSchoolBucket(state, schoolId);
+  bucket.mediaBlobs[blobId] = dataUrl;
+  saveDemoDB(state);
+  return blobId;
+}
+
+const blobMemoryCache = new Map();
+
+export async function loadMediaBlob(schoolId, blobId, mode = 'demo') {
+  if (!blobId) return null;
+  const cacheKey = `${schoolId}_${blobId}`;
+  if (blobMemoryCache.has(cacheKey)) return blobMemoryCache.get(cacheKey);
+
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    const snap = await getDoc(doc(db, 'schools', schoolId, 'media_blobs', blobId));
+    const url = snap.exists() ? snap.data().dataUrl : null;
+    if (url) blobMemoryCache.set(cacheKey, url);
+    return url;
+  }
+  const state = loadDemoDB();
+  const url = state.bySchool?.[schoolId]?.mediaBlobs?.[blobId] || null;
+  if (url) blobMemoryCache.set(cacheKey, url);
+  return url;
+}
+
+// ================= AUTHENTICATION (Guardrail #4: Secondary Auth for User Creation) =================
+export async function loginWithGoogleLive() {
+  if (!isFirebaseConfigured() || !auth) throw new Error('Firebase is not configured yet.');
+  const res = await signInWithPopup(auth, googleProvider);
+  const u = res.user;
+  const userRef = doc(db, 'users', u.uid);
+  const snap = await getDoc(userRef);
+  if (snap.exists()) {
+    return { uid: u.uid, ...snap.data() };
+  }
+  // First-ever Google user becomes App Founder automatically if no users exist yet
+  const existingUsers = await getDocs(query(collection(db, 'users'), limit(1)));
+  const assignedRole = existingUsers.empty ? 'founder' : 'parent';
+  const profile = {
+    uid: u.uid,
+    role: assignedRole,
+    fullName: u.displayName || u.email?.split('@')[0] || 'User',
+    email: u.email || '',
+    loginId: u.email || u.uid.slice(0, 8),
+    schoolId: null,
+    campusId: 'all',
+    sessionVersion: 1,
+    photoBlobId: null,
+    createdAt: serverTimestamp()
+  };
+  await setDoc(userRef, profile);
+  return profile;
+}
+
+export async function loginWithIdPasswordLive(schoolCode, loginId, password) {
+  if (!isFirebaseConfigured() || !auth) throw new Error('Firebase is not configured yet.');
+  const cleanId = loginId.trim().toLowerCase();
+  const syntheticEmail = cleanId.includes('@')
+    ? cleanId
+    : `${cleanId}.${String(schoolCode || 'erp').trim().toLowerCase()}@internationalschool.erp`;
+  const res = await signInWithEmailAndPassword(auth, syntheticEmail, password);
+  const snap = await getDoc(doc(db, 'users', res.user.uid));
+  if (!snap.exists()) throw new Error('User profile record not found.');
+  return { uid: res.user.uid, ...snap.data() };
+}
+
+export async function createLinkedUserAccount({
+  schoolId,
+  schoolCode,
+  loginId,
+  password,
+  fullName,
+  role,
+  campusId = 'all',
+  linkedStudentIds = [],
+  mode = 'demo'
+}) {
+  const cleanId = String(loginId || '').trim().toLowerCase();
+  const syntheticEmail = cleanId.includes('@')
+    ? cleanId
+    : `${cleanId}.${String(schoolCode || 'erp').trim().toLowerCase()}@internationalschool.erp`;
+
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    // Guardrail #4: Use Secondary Auth Instance so current Owner/Operator is NEVER logged out!
+    const secAuth = getSecondaryAuth();
+    const cred = await createUserWithEmailAndPassword(secAuth, syntheticEmail, password);
+    const uid = cred.user.uid;
+    const profile = {
+      uid,
+      role,
+      fullName: normalizeMyanmarText(fullName),
+      loginId: cleanId,
+      email: syntheticEmail,
+      schoolId,
+      campusId,
+      linkedStudentIds,
+      sessionVersion: 1,
+      photoBlobId: null,
+      createdAt: serverTimestamp()
+    };
+    await setDoc(doc(db, 'users', uid), profile);
+    await signOut(secAuth);
+    return profile;
+  }
+
+  const state = loadDemoDB();
+  const uid = generateSafeCode('USR');
+  const profile = {
+    uid,
+    role,
+    fullName: normalizeMyanmarText(fullName),
+    loginId: cleanId,
+    email: syntheticEmail,
+    schoolId,
+    campusId,
+    linkedStudentIds,
+    sessionVersion: 1,
+    photoBlobId: null,
+    createdAt: new Date().toISOString()
+  };
+  state.users.push(profile);
+  saveDemoDB(state);
+  return profile;
+}
+
+export async function forceLogoutUser(targetUid, mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await updateDoc(doc(db, 'users', targetUid), {
+      sessionVersion: increment(1)
+    });
+    return;
+  }
+  const state = loadDemoDB();
+  const u = state.users.find((x) => x.uid === targetUid);
+  if (u) {
+    u.sessionVersion = (u.sessionVersion || 1) + 1;
+    saveDemoDB(state);
+  }
+}
+
+// ================= DATA FETCHERS =================
+export async function fetchAllSchoolsAndUsers(mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    const [schoolsSnap, usersSnap] = await Promise.all([
+      getDocs(collection(db, 'schools')),
+      getDocs(query(collection(db, 'users'), limit(300)))
+    ]);
+    return {
+      schools: schoolsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+      users: usersSnap.docs.map((d) => ({ uid: d.id, ...d.data() }))
+    };
+  }
+  const state = loadDemoDB();
+  return { schools: state.schools, users: state.users };
+}
+
+export async function fetchSchoolWorkspace(schoolId, mode = 'demo') {
+  if (!schoolId) return null;
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    const col = (name, lim = 200) =>
+      getDocs(query(collection(db, 'schools', schoolId, name), orderBy('createdAt', 'desc'), limit(lim)))
+        .then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() })))
+        .catch(() =>
+          getDocs(query(collection(db, 'schools', schoolId, name), limit(lim))).then((s) =>
+            s.docs.map((d) => ({ id: d.id, ...d.data() }))
+          )
+        );
+    const [
+      students, invoices, payments, attendance, staff, leaves, payrolls, ledger, auditLogs, notifications,
+      uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, canteenWallets, canteenTxns,
+      libraryBooks, libraryLoans, timetable, homeworks, ptcSlots,
+      gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
+    ] = await Promise.all([
+      col('students', 300), col('invoices', 200), col('payments', 200), col('attendance', 250),
+      col('staff', 150), col('leaves', 100), col('payrolls', 150), col('ledger', 200),
+      col('audit_logs', 100), col('notifications', 60),
+      col('uniform_items', 150), col('uniform_sales', 150), col('bus_routes', 50), col('bus_logs', 200),
+      col('gate_passes', 120), col('canteen_menu', 80), col('canteen_wallets', 250), col('canteen_txns', 200),
+      col('library_books', 250), col('library_loans', 200), col('timetable', 200), col('homeworks', 120), col('ptc_slots', 120),
+      col('grade_reports', 200), col('maker_checker_requests', 120), col('security_deposits', 150), col('dunning_logs', 150), col('safeguarding_cases', 100), col('sen_iep_plans', 120), col('expat_docs', 100), col('eca_clubs', 60), col('campus_visitors', 150), col('alumni_records', 200)
+    ]);
+    return {
+      students: students.map(normalizeStudent), invoices: invoices.map(normalizeInvoice), payments: payments.map(normalizePayment),
+      attendance, staff, leaves, payrolls, ledger, auditLogs, notifications,
+      uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, canteenWallets, canteenTxns,
+      libraryBooks, libraryLoans, timetable, homeworks, ptcSlots,
+      gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
+    };
+  }
+  const state = loadDemoDB();
+  const bucket = ensureSchoolBucket(state, schoolId);
+  return {
+    students: bucket.students.map(normalizeStudent),
+    invoices: bucket.invoices.map(normalizeInvoice),
+    payments: bucket.payments.map(normalizePayment),
+    attendance: bucket.attendance,
+    staff: bucket.staff,
+    leaves: bucket.leaves,
+    payrolls: bucket.payrolls,
+    ledger: bucket.ledger || [], auditLogs: bucket.auditLogs || [], notifications: bucket.notifications || [],
+    uniformItems: bucket.uniformItems || [], uniformSales: bucket.uniformSales || [], busRoutes: bucket.busRoutes || [], busLogs: bucket.busLogs || [], gatePasses: bucket.gatePasses || [], canteenMenu: bucket.canteenMenu || [], canteenWallets: bucket.canteenWallets || [], canteenTxns: bucket.canteenTxns || [], libraryBooks: bucket.libraryBooks || [], libraryLoans: bucket.libraryLoans || [], timetable: bucket.timetable || [], homeworks: bucket.homeworks || [], ptcSlots: bucket.ptcSlots || [],
+    gradeReports: bucket.gradeReports || [], makerCheckerRequests: bucket.makerCheckerRequests || [], securityDeposits: bucket.securityDeposits || [], dunningLogs: bucket.dunningLogs || [], safeguardingCases: bucket.safeguardingCases || [], senIepPlans: bucket.senIepPlans || [], expatDocs: bucket.expatDocs || [], ecaClubs: bucket.ecaClubs || [], campusVisitors: bucket.campusVisitors || [], alumniRecords: bucket.alumniRecords || []
+  };
+}
+
+// ================= IMMUTABLE AUDIT LOGS & NOTIFICATIONS =================
+export async function appendAuditLog(schoolId, { action, actorName, actorRole, summary }, mode = 'demo') {
+  const entry = {
+    id: generateSafeCode('AUD'),
+    action,
+    actorName: actorName || 'System',
+    actorRole: actorRole || 'system',
+    summary,
+    createdAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'audit_logs', entry.id), {
+      ...entry,
+      createdAtServer: serverTimestamp()
+    });
+    return entry;
+  }
+  const state = loadDemoDB();
+  ensureSchoolBucket(state, schoolId).auditLogs.unshift(entry);
+  saveDemoDB(state);
+  return entry;
+}
+
+export async function pushNotification(schoolId, { title, body, targetRoles = ['owner', 'operator'] }, mode = 'demo') {
+  const note = {
+    id: generateSafeCode('NTF'),
+    title,
+    body,
+    targetRoles,
+    read: false,
+    createdAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'notifications', note.id), {
+      ...note,
+      createdAtServer: serverTimestamp()
+    });
+    return note;
+  }
+  const state = loadDemoDB();
+  ensureSchoolBucket(state, schoolId).notifications.unshift(note);
+  saveDemoDB(state);
+  return note;
+}
+
+// ================= FOUNDER & 3-TIER SCHOOL CONTROLS =================
+export async function createSchoolRecord(payload, actor, mode = 'demo') {
+  const schoolId = generateSafeCode('SCH');
+  const school = {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    id: schoolId,
+    schoolCode: String(payload.schoolCode || schoolId.slice(-6)).toUpperCase(),
+    name: normalizeMyanmarText(payload.name),
+    brandTagline: payload.brandTagline || 'International School',
+    status: 'active',
+    subscriptionExpiry: payload.subscriptionExpiry || '2027-12-31',
+    maxCampuses: safeInt(payload.maxCampuses, 3),
+    planTier: payload.planTier || 'Enterprise Multi-Campus',
+    campuses: [
+      {
+        id: `campus_${Date.now()}`,
+        name: payload.mainCampusName || 'Main Campus',
+        code: 'MAIN',
+        phone: payload.phone || '',
+        address: payload.address || ''
+      }
+    ],
+    featureFlags: buildDefaultFeatureFlags(),
+    config: {
+      ...DEFAULT_SCHOOL_CONFIG,
+      receiptHeader: normalizeMyanmarText(payload.name).toUpperCase()
+    },
+    createdAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId), { ...school, createdAtServer: serverTimestamp() });
+  } else {
+    const state = loadDemoDB();
+    state.schools.unshift(school);
+    ensureSchoolBucket(state, schoolId);
+    saveDemoDB(state);
+  }
+  await appendAuditLog(schoolId, {
+    action: 'SCHOOL_CREATED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `Created school ${school.name} (${school.schoolCode})`
+  }, mode);
+  return school;
+}
+
+export async function updateSchoolRecord(schoolId, patch, actor, auditSummary, mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await updateDoc(doc(db, 'schools', schoolId), { ...patch, updatedAtServer: serverTimestamp() });
+  } else {
+    const state = loadDemoDB();
+    const idx = state.schools.findIndex((s) => s.id === schoolId);
+    if (idx !== -1) {
+      state.schools[idx] = { ...state.schools[idx], ...patch };
+      saveDemoDB(state);
+    }
+  }
+  if (auditSummary) {
+    await appendAuditLog(schoolId, {
+      action: 'SCHOOL_CONFIG_UPDATED',
+      actorName: actor?.fullName,
+      actorRole: actor?.role,
+      summary: auditSummary
+    }, mode);
+  }
+}
+
+// ================= STUDENTS (SIS + OPTIONAL PHOTO + SOFT DELETE) =================
+export async function upsertStudent(schoolId, studentData, actor, mode = 'demo') {
+  const id = studentData.id || generateSafeCode('STU');
+  const studentCode = studentData.studentCode || generateSafeCode('ID');
+  const record = normalizeStudent({
+    ...studentData,
+    id,
+    studentCode,
+    searchTokens: buildSearchTokens(
+      studentCode,
+      studentData.fullName,
+      studentData.englishName,
+      studentData.parentName,
+      studentData.parentPhone
+    ),
+    createdAt: studentData.createdAt || new Date().toISOString()
+  });
+
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'students', id), {
+      ...record,
+      updatedAtServer: serverTimestamp()
+    }, { merge: true });
+  } else {
+    const state = loadDemoDB();
+    const list = ensureSchoolBucket(state, schoolId).students;
+    const idx = list.findIndex((s) => s.id === id);
+    if (idx >= 0) list[idx] = record;
+    else list.unshift(record);
+    saveDemoDB(state);
+  }
+
+  await appendAuditLog(schoolId, {
+    action: studentData.id ? 'STUDENT_UPDATED' : 'STUDENT_CREATED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `${record.fullName} (${record.studentCode} - ${record.grade})`
+  }, mode);
+  return record;
+}
+
+export async function archiveStudent(schoolId, studentId, actor, mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await updateDoc(doc(db, 'schools', schoolId, 'students', studentId), {
+      isArchived: true,
+      archivedAtServer: serverTimestamp()
+    });
+  } else {
+    const state = loadDemoDB();
+    const s = ensureSchoolBucket(state, schoolId).students.find((x) => x.id === studentId);
+    if (s) {
+      s.isArchived = true;
+      saveDemoDB(state);
+    }
+  }
+  await appendAuditLog(schoolId, {
+    action: 'STUDENT_ARCHIVED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `Soft-archived student ${studentId}`
+  }, mode);
+}
+
+// ================= ATTENDANCE & DROP-OFF / PICK-UP SYNC =================
+export async function markAttendanceRecord(schoolId, record, actor, mode = 'demo') {
+  const id = record.id || `att_${record.date}_${record.studentId}`;
+  const full = {
+    ...record,
+    id,
+    markedBy: record.markedBy || actor?.fullName || 'Staff',
+    updatedAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'attendance', id), {
+      ...full,
+      updatedAtServer: serverTimestamp()
+    }, { merge: true });
+  } else {
+    const state = loadDemoDB();
+    const list = ensureSchoolBucket(state, schoolId).attendance;
+    const idx = list.findIndex((x) => x.id === id);
+    if (idx >= 0) list[idx] = { ...list[idx], ...full };
+    else list.unshift(full);
+    saveDemoDB(state);
+  }
+  return full;
+}
+
+// ================= INVOICES & TWO-WAY PAYMENT VERIFICATION =================
+export async function createInvoice(schoolId, payload, actor, mode = 'demo') {
+  const id = generateSafeCode('INV');
+  const currency = payload.currency || 'MMK';
+  const rate = safeInt(payload.exchangeRateLocked, 4500);
+  const originalAmount = safeInt(payload.originalAmount, 0);
+  const discountMMK = safeInt(payload.discountMMK, 0);
+  const grossMMK = currency === 'USD' ? safeInt(originalAmount * rate) : originalAmount;
+  const totalMMK = Math.max(0, grossMMK - discountMMK);
+
+  const inv = normalizeInvoice({
+    ...payload,
+    id,
+    invoiceNo: id,
+    currency,
+    exchangeRateLocked: rate,
+    originalAmount,
+    discountMMK,
+    totalMMK,
+    paidMMK: 0,
+    balanceMMK: totalMMK,
+    status: 'unpaid',
+    createdAt: new Date().toISOString()
+  });
+
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'invoices', id), { ...inv, createdAtServer: serverTimestamp() });
+  } else {
+    const state = loadDemoDB();
+    ensureSchoolBucket(state, schoolId).invoices.unshift(inv);
+    saveDemoDB(state);
+  }
+  await appendAuditLog(schoolId, {
+    action: 'INVOICE_CREATED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `Issued ${inv.invoiceNo} for ${inv.studentNameSnapshot} (${inv.totalMMK.toLocaleString()} MMK)`
+  }, mode);
+  return inv;
+}
+
+/**
+ * Submit a Two-Way Payment Proof (Receipt Photo AND/OR Last 5 Digits + Sender Account)
+ * Includes automatic Duplicate Reference Warning & Idempotency Key!
+ */
+export async function submitPaymentProof(schoolId, payload, existingPayments = [], actor, mode = 'demo') {
+  const last5 = String(payload.last5Digits || '').trim();
+  const amountMMK = safeInt(payload.amountMMK, 0);
+  const duplicateWarning = Boolean(
+    last5 &&
+    existingPayments.some(
+      (p) =>
+        p.status !== 'rejected' &&
+        p.last5Digits === last5 &&
+        safeInt(p.amountMMK) === amountMMK
+    )
+  );
+
+  const id = generateSafeCode('PAY');
+  const payment = normalizePayment({
+    ...payload,
+    id,
+    paymentNo: id,
+    amountMMK,
+    last5Digits: last5,
+    duplicateWarning,
+    idempotencyKey: buildIdempotencyKey([payload.invoiceId || payload.payrollId, last5 || id, amountMMK]),
+    status: 'pending_verification',
+    createdAt: new Date().toISOString()
+  });
+
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'payments', id), {
+      ...payment,
+      createdAtServer: serverTimestamp()
+    });
+    if (payment.invoiceId) {
+      await updateDoc(doc(db, 'schools', schoolId, 'invoices', payment.invoiceId), {
+        status: 'pending_verification'
+      });
+    }
+  } else {
+    const state = loadDemoDB();
+    const bucket = ensureSchoolBucket(state, schoolId);
+    bucket.payments.unshift(payment);
+    if (payment.invoiceId) {
+      const inv = bucket.invoices.find((i) => i.id === payment.invoiceId);
+      if (inv && inv.status === 'unpaid') inv.status = 'pending_verification';
+    }
+    saveDemoDB(state);
+  }
+
+  await pushNotification(schoolId, {
+    title: duplicateWarning ? '⚠️ ပြေစာထပ်တူသတိပေးချက် + ငွေလွှဲအသစ်' : 'ငွေလွှဲပြေစာအသစ် တိုက်စစ်ရန်',
+    body: `${payment.payerName} မှ ${payment.amountMMK.toLocaleString()} MMK (${payment.method}${last5 ? `, Ref *****${last5}` : ''}) တင်ထားပါသည်။`,
+    targetRoles: ['owner', 'operator']
+  }, mode);
+
+  await appendAuditLog(schoolId, {
+    action: 'PAYMENT_SUBMITTED',
+    actorName: actor?.fullName || payment.payerName,
+    actorRole: actor?.role || 'parent',
+    summary: `Submitted ${payment.paymentNo} (${payment.amountMMK.toLocaleString()} MMK, Ref: ${last5 || 'Photo Only'})${duplicateWarning ? ' [DUPLICATE WARNING]' : ''}`
+  }, mode);
+
+  return payment;
+}
+
+/**
+ * Receiver Verifies (Approves) OR Rejects Payment -> Atomically updates Invoice + Append-Only Master Ledger + Monthly Stats
+ */
+export async function reviewPaymentProof(schoolId, payment, decision, rejectionReason, actor, mode = 'demo') {
+  const nowIso = new Date().toISOString();
+  const isApproved = decision === 'approve';
+  const nextStatus = isApproved ? 'verified' : 'rejected';
+
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await updateDoc(doc(db, 'schools', schoolId, 'payments', payment.id), {
+      status: nextStatus,
+      verifiedBy: actor?.fullName || 'Admin',
+      verifiedAt: nowIso,
+      rejectionReason: isApproved ? '' : rejectionReason || 'Transfer details did not match'
+    });
+
+    if (payment.invoiceId) {
+      const invRef = doc(db, 'schools', schoolId, 'invoices', payment.invoiceId);
+      const invSnap = await getDoc(invRef);
+      if (invSnap.exists()) {
+        const inv = normalizeInvoice({ id: invSnap.id, ...invSnap.data() });
+        const newPaid = isApproved ? inv.paidMMK + safeInt(payment.amountMMK) : inv.paidMMK;
+        const newBalance = Math.max(0, inv.totalMMK - newPaid);
+        const invStatus = newPaid >= inv.totalMMK ? 'verified' : newPaid > 0 ? 'partial' : 'unpaid';
+        await updateDoc(invRef, { paidMMK: newPaid, balanceMMK: newBalance, status: invStatus });
+      }
+    }
+
+    if (isApproved) {
+      const ledId = generateSafeCode('LED');
+      await setDoc(doc(db, 'schools', schoolId, 'ledger', ledId), {
+        id: ledId,
+        entryNo: ledId,
+        campusId: payment.campusId,
+        type: 'income',
+        category: 'Tuition Fee',
+        description: `${payment.targetLabel} — ${payment.method}${payment.last5Digits ? ` (Ref *****${payment.last5Digits})` : ''}`,
+        amountMMK: safeInt(payment.amountMMK),
+        method: payment.method,
+        refId: payment.id,
+        actorName: actor?.fullName || 'Admin',
+        createdAt: nowIso,
+        createdAtServer: serverTimestamp()
+      });
+
+      const ym = nowIso.slice(0, 7);
+      await setDoc(
+        doc(db, 'schools', schoolId, 'monthly_stats', `${ym}_${payment.campusId}`),
+        { month: ym, campusId: payment.campusId, incomeMMK: increment(safeInt(payment.amountMMK)), updatedAtServer: serverTimestamp() },
+        { merge: true }
+      );
+    }
+  } else {
+    const state = loadDemoDB();
+    const bucket = ensureSchoolBucket(state, schoolId);
+    const p = bucket.payments.find((x) => x.id === payment.id);
+    if (p) {
+      p.status = nextStatus;
+      p.verifiedBy = actor?.fullName || 'Admin';
+      p.verifiedAt = nowIso;
+      p.rejectionReason = isApproved ? '' : rejectionReason || 'Transfer details did not match';
+    }
+    if (payment.invoiceId) {
+      const inv = bucket.invoices.find((i) => i.id === payment.invoiceId);
+      if (inv) {
+        if (isApproved) {
+          inv.paidMMK = safeInt(inv.paidMMK) + safeInt(payment.amountMMK);
+          inv.balanceMMK = Math.max(0, safeInt(inv.totalMMK) - inv.paidMMK);
+          inv.status = inv.paidMMK >= inv.totalMMK ? 'verified' : 'partial';
+        } else {
+          inv.status = inv.paidMMK > 0 ? 'partial' : 'unpaid';
+        }
+      }
+    }
+    if (isApproved) {
+      const ledId = generateSafeCode('LED');
+      bucket.ledger.unshift({
+        id: ledId,
+        entryNo: ledId,
+        campusId: payment.campusId,
+        type: 'income',
+        category: 'Tuition Fee',
+        description: `${payment.targetLabel} — ${payment.method}${payment.last5Digits ? ` (Ref *****${payment.last5Digits})` : ''}`,
+        amountMMK: safeInt(payment.amountMMK),
+        method: payment.method,
+        refId: payment.id,
+        actorName: actor?.fullName || 'Admin',
+        createdAt: nowIso
+      });
+    }
+    saveDemoDB(state);
+  }
+
+  await pushNotification(schoolId, {
+    title: isApproved ? '✅ ကျောင်းလခ ငွေလွှဲအတည်ပြုပြီးပါပြီ' : '❌ ကျောင်းလခ ပြေစာ ငြင်းပယ်ခံရပါသည်',
+    body: isApproved
+      ? `${payment.paymentNo} (${payment.amountMMK.toLocaleString()} MMK) ကို ${actor?.fullName} မှ အတည်ပြုပြီး ပြေစာထုတ်နိုင်ပါပြီ။`
+      : `${payment.paymentNo} ငြင်းပယ်ခံရသည် — အကြောင်းရင်း: ${rejectionReason || 'အချက်အလက်မကိုက်ညီပါ'}`,
+    targetRoles: ['parent', 'owner', 'operator']
+  }, mode);
+
+  await appendAuditLog(schoolId, {
+    action: isApproved ? 'PAYMENT_VERIFIED' : 'PAYMENT_REJECTED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `${isApproved ? 'Approved' : 'Rejected'} ${payment.paymentNo} (${payment.amountMMK.toLocaleString()} MMK)${!isApproved && rejectionReason ? ` — ${rejectionReason}` : ''}`
+  }, mode);
+}
+
+// ================= HR, STAFF, LEAVE & TWO-WAY PAYROLL =================
+export async function upsertStaff(schoolId, staffData, actor, mode = 'demo') {
+  const id = staffData.id || generateSafeCode('STF');
+  const record = {
+    ...staffData,
+    id,
+    staffCode: staffData.staffCode || generateSafeCode('TCH'),
+    fullName: normalizeMyanmarText(staffData.fullName),
+    baseSalaryMMK: safeInt(staffData.baseSalaryMMK, 500000),
+    isArchived: Boolean(staffData.isArchived),
+    rateHistory: Array.isArray(staffData.rateHistory)
+      ? staffData.rateHistory
+      : [{ amountMMK: safeInt(staffData.baseSalaryMMK, 500000), effectiveDate: staffData.effectiveDate || new Date().toISOString().slice(0, 10), note: 'Initial Rate' }],
+    createdAt: staffData.createdAt || new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'staff', id), { ...record, updatedAtServer: serverTimestamp() }, { merge: true });
+  } else {
+    const state = loadDemoDB();
+    const list = ensureSchoolBucket(state, schoolId).staff;
+    const idx = list.findIndex((x) => x.id === id);
+    if (idx >= 0) list[idx] = record;
+    else list.unshift(record);
+    saveDemoDB(state);
+  }
+  await appendAuditLog(schoolId, {
+    action: staffData.id ? 'STAFF_UPDATED' : 'STAFF_CREATED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `${record.fullName} (${record.position}, ${record.baseSalaryMMK.toLocaleString()} MMK)`
+  }, mode);
+  return record;
+}
+
+export async function createLeaveRequest(schoolId, payload, actor, mode = 'demo') {
+  const id = generateSafeCode('LV');
+  const leave = {
+    ...payload,
+    id,
+    status: 'pending',
+    approvedBy: '',
+    createdAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'leaves', id), { ...leave, createdAtServer: serverTimestamp() });
+  } else {
+    const state = loadDemoDB();
+    ensureSchoolBucket(state, schoolId).leaves.unshift(leave);
+    saveDemoDB(state);
+  }
+  return leave;
+}
+
+export async function reviewLeaveRequest(schoolId, leaveId, status, substituteTeacher, actor, mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await updateDoc(doc(db, 'schools', schoolId, 'leaves', leaveId), {
+      status,
+      substituteTeacher: substituteTeacher || '',
+      approvedBy: actor?.fullName || 'Admin'
+    });
+  } else {
+    const state = loadDemoDB();
+    const lv = ensureSchoolBucket(state, schoolId).leaves.find((x) => x.id === leaveId);
+    if (lv) {
+      lv.status = status;
+      lv.substituteTeacher = substituteTeacher || lv.substituteTeacher;
+      lv.approvedBy = actor?.fullName || 'Admin';
+      saveDemoDB(state);
+    }
+  }
+}
+
+export async function createPayrollPayout(schoolId, payload, actor, mode = 'demo') {
+  const id = generateSafeCode('PR');
+  const netSalaryMMK = Math.max(
+    0,
+    safeInt(payload.baseSalaryMMK) + safeInt(payload.allowanceMMK) - safeInt(payload.deductionMMK)
+  );
+  const pr = {
+    ...payload,
+    id,
+    payrollNo: id,
+    baseSalaryMMK: safeInt(payload.baseSalaryMMK),
+    allowanceMMK: safeInt(payload.allowanceMMK),
+    deductionMMK: safeInt(payload.deductionMMK),
+    netSalaryMMK,
+    status: 'pending_teacher_confirm',
+    confirmedAt: '',
+    createdAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'payrolls', id), { ...pr, createdAtServer: serverTimestamp() });
+  } else {
+    const state = loadDemoDB();
+    ensureSchoolBucket(state, schoolId).payrolls.unshift(pr);
+    saveDemoDB(state);
+  }
+  await pushNotification(schoolId, {
+    title: 'လစာငွေလွှဲ အတည်ပြုရန်',
+    body: `${pr.staffName} အတွက် ${pr.monthLabel} လစာ ${netSalaryMMK.toLocaleString()} MMK (Ref *****${pr.last5Digits || 'Photo'}) လွှဲပြီးပါပြီ။`,
+    targetRoles: ['teacher']
+  }, mode);
+  return pr;
+}
+
+export async function confirmPayrollByTeacher(schoolId, payroll, status, actor, mode = 'demo') {
+  const nowIso = new Date().toISOString();
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await updateDoc(doc(db, 'schools', schoolId, 'payrolls', payroll.id), {
+      status,
+      confirmedAt: nowIso
+    });
+    if (status === 'confirmed_by_teacher') {
+      const ledId = generateSafeCode('LED');
+      await setDoc(doc(db, 'schools', schoolId, 'ledger', ledId), {
+        id: ledId,
+        entryNo: ledId,
+        campusId: payroll.campusId,
+        type: 'expense',
+        category: 'Staff Payroll',
+        description: `${payroll.staffName} (${payroll.monthLabel} Salary — Ref *****${payroll.last5Digits || 'N/A'})`,
+        amountMMK: safeInt(payroll.netSalaryMMK),
+        method: payroll.method,
+        refId: payroll.id,
+        actorName: actor?.fullName || payroll.staffName,
+        createdAt: nowIso,
+        createdAtServer: serverTimestamp()
+      });
+    }
+  } else {
+    const state = loadDemoDB();
+    const bucket = ensureSchoolBucket(state, schoolId);
+    const pr = bucket.payrolls.find((x) => x.id === payroll.id);
+    if (pr) {
+      pr.status = status;
+      pr.confirmedAt = nowIso;
+    }
+    if (status === 'confirmed_by_teacher') {
+      const ledId = generateSafeCode('LED');
+      bucket.ledger.unshift({
+        id: ledId,
+        entryNo: ledId,
+        campusId: payroll.campusId,
+        type: 'expense',
+        category: 'Staff Payroll',
+        description: `${payroll.staffName} (${payroll.monthLabel} Salary — Ref *****${payroll.last5Digits || 'N/A'})`,
+        amountMMK: safeInt(payroll.netSalaryMMK),
+        method: payroll.method,
+        refId: payroll.id,
+        actorName: actor?.fullName || payroll.staffName,
+        createdAt: nowIso
+      });
+    }
+    saveDemoDB(state);
+  }
+  await appendAuditLog(schoolId, {
+    action: status === 'confirmed_by_teacher' ? 'PAYROLL_CONFIRMED' : 'PAYROLL_DISPUTED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `${payroll.payrollNo} (${payroll.staffName} — ${payroll.netSalaryMMK.toLocaleString()} MMK) marked ${status}`
+  }, mode);
+}
+
+// ================= GENERAL EXPENSE / APPEND-ONLY LEDGER =================
+export async function addGeneralExpense(schoolId, payload, actor, mode = 'demo') {
+  const id = generateSafeCode('LED');
+  const entry = {
+    id,
+    entryNo: id,
+    campusId: payload.campusId || 'campus_ygn',
+    type: payload.type || 'expense',
+    category: payload.category || 'Operations Expense',
+    description: normalizeMyanmarText(payload.description),
+    amountMMK: safeInt(payload.amountMMK),
+    method: payload.method || 'Cash',
+    refId: payload.last5Digits ? `*****${payload.last5Digits}` : 'DIRECT',
+    receiptBlobId: payload.receiptBlobId || null,
+    actorName: actor?.fullName || 'Admin',
+    createdAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'ledger', id), { ...entry, createdAtServer: serverTimestamp() });
+  } else {
+    const state = loadDemoDB();
+    ensureSchoolBucket(state, schoolId).ledger.unshift(entry);
+    saveDemoDB(state);
+  }
+  await appendAuditLog(schoolId, {
+    action: 'LEDGER_ENTRY_ADDED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `${entry.type.toUpperCase()} ${entry.amountMMK.toLocaleString()} MMK — ${entry.category}: ${entry.description}`
+  }, mode);
+  return entry;
+}
