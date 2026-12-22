@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Shield,
   Plus,
@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { FEATURE_CATALOG } from '../config/features';
-import { createSchoolRecord, updateSchoolRecord, createLinkedUserAccount, forceLogoutUser } from '../services/erpService';
+import { createSchoolRecord, updateSchoolRecord, createLinkedUserAccount, forceLogoutUser, fetchGlobalAnnouncement, publishGlobalAnnouncement } from '../services/erpService';
 import Modal from '../components/Modal';
 
 export default function FounderPanel() {
@@ -24,6 +24,17 @@ export default function FounderPanel() {
   const [tab, setTab] = useState('active');
   const [deleteOwnerTarget, setDeleteOwnerTarget] = useState(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [announceMsg, setAnnounceMsg] = useState('');
+  const [announceActive, setAnnounceActive] = useState(false);
+
+  useEffect(() => {
+    fetchGlobalAnnouncement(mode).then((data) => {
+      if (data) {
+        setAnnounceMsg(data.message || '');
+        setAnnounceActive(Boolean(data.active));
+      }
+    });
+  }, [mode]);
 
   const [form, setForm] = useState({
     name: '',
@@ -209,6 +220,62 @@ export default function FounderPanel() {
         >
           <Plus className="w-4 h-4" /> ကျောင်းအသစ် ဖွင့်မည်
         </button>
+      </div>
+
+      {/* SaaS Usage Metrics & Global Announcement Banner (Part 3) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-5 grid grid-cols-3 gap-3">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <p className="text-[11px] font-bold text-slate-500">Active Schools</p>
+            <p className="text-2xl font-extrabold text-indigo-700 mt-1">
+              {schools.filter((s) => s.status === 'active').length}
+            </p>
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <p className="text-[11px] font-bold text-slate-500">Total Users</p>
+            <p className="text-2xl font-extrabold text-slate-900 mt-1">{(users || []).length}</p>
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <p className="text-[11px] font-bold text-slate-500">Suspended</p>
+            <p className="text-2xl font-extrabold text-amber-600 mt-1">
+              {schools.filter((s) => s.status === 'suspended').length}
+            </p>
+          </div>
+        </div>
+        <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-extrabold text-slate-900">
+              📢 ကျောင်းအားလုံးထံ အသိပေးစာ လွှင့်ရန် (Global Announcement)
+            </p>
+            <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+              <input
+                type="checkbox"
+                checked={announceActive}
+                onChange={(e) => setAnnounceActive(e.target.checked)}
+              />
+              ပြသမည် (Active)
+            </label>
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={announceMsg}
+              onChange={(e) => setAnnounceMsg(e.target.value)}
+              placeholder="ဥပမာ- စနစ် Update ပြုလုပ်နေပါသဖြင့် ည ၁၀ နာရီတွင် ခေတ္တရပ်ပါမည်..."
+              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                await publishGlobalAnnouncement({ message: announceMsg, active: announceActive }, currentUser, mode);
+                showToast('အသိပေးစာတန်းကို ကျောင်းအားလုံးထံ Update လုပ်ပြီးပါပြီ');
+              }}
+              className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold shrink-0"
+            >
+              လွှင့်မည်
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Tabs */}
