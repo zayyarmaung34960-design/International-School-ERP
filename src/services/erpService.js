@@ -80,7 +80,7 @@ export function ensureSchoolBucket(state, schoolId) {
       payrolls: [],
       ledger: [],
       auditLogs: [], notifications: [], mediaBlobs: {},
-      uniformItems: [], uniformSales: [], busRoutes: [], busLogs: [], gatePasses: [], canteenMenu: [], canteenWallets: [], canteenTxns: [], libraryBooks: [], libraryLoans: [], timetable: [], homeworks: [], ptcSlots: [], gradeReports: [], makerCheckerRequests: [], securityDeposits: [], dunningLogs: [], safeguardingCases: [], senIepPlans: [], expatDocs: [], ecaClubs: [], campusVisitors: [], alumniRecords: []
+      handoverBatches: [], uniformItems: [], uniformSales: [], busRoutes: [], busLogs: [], gatePasses: [], canteenMenu: [], canteenWallets: [], canteenTxns: [], libraryBooks: [], libraryLoans: [], timetable: [], homeworks: [], ptcSlots: [], gradeReports: [], makerCheckerRequests: [], securityDeposits: [], dunningLogs: [], safeguardingCases: [], senIepPlans: [], expatDocs: [], ecaClubs: [], campusVisitors: [], alumniRecords: []
     };
   }
   return state.bySchool[schoolId];
@@ -215,16 +215,76 @@ export async function loginWithGoogleLive() {
   return profile;
 }
 
+export function normalizeLoginIdentifier(schoolCode, loginId) {
+  const raw = String(loginId || '').trim();
+  const clean = raw.toLowerCase();
+  if (clean.includes('@')) return { kind: 'email', email: clean, cleanId: clean };
+  const digits = raw.replace(/[\s\-+()]/g, '');
+  if (/^\d{7,15}$/.test(digits)) {
+    return {
+      kind: 'phone',
+      email: `ph_${digits}@internationalschool.erp`,
+      phone: digits,
+      cleanId: digits
+    };
+  }
+  const sc = String(schoolCode || 'erp').trim().toLowerCase();
+  return {
+    kind: 'code',
+    email: `${clean}.${sc}@internationalschool.erp`,
+    cleanId: clean
+  };
+}
+
 export async function loginWithIdPasswordLive(schoolCode, loginId, password) {
   if (!isFirebaseConfigured() || !auth) throw new Error('Firebase is not configured yet.');
-  const cleanId = loginId.trim().toLowerCase();
-  const syntheticEmail = cleanId.includes('@')
-    ? cleanId
-    : `${cleanId}.${String(schoolCode || 'erp').trim().toLowerCase()}@internationalschool.erp`;
-  const res = await signInWithEmailAndPassword(auth, syntheticEmail, password);
+  const info = normalizeLoginIdentifier(schoolCode, loginId);
+  let res;
+  try {
+    res = await signInWithEmailAndPassword(auth, info.email, password);
+  } catch (err) {
+    // Fallback: if user typed a phone number or code tied to a school-scoped account
+    if (info.kind === 'phone') {
+      const sc = String(schoolCode || 'erp').trim().toLowerCase();
+      res = await signInWithEmailAndPassword(auth, `${info.phone}.${sc}@internationalschool.erp`, password);
+    } else {
+      throw err;
+    }
+  }
   const snap = await getDoc(doc(db, 'users', res.user.uid));
   if (!snap.exists()) throw new Error('User profile record not found.');
   return { uid: res.user.uid, ...snap.data() };
+}
+
+export async function saveHandoverBatch(schoolId, batch, actor, mode = 'demo') {
+  const id = batch.id || `hb_${batch.date}_${(batch.grade || 'all').replace(/\s+/g, '_')}`;
+  const full = {
+    ...batch,
+    id,
+    updatedAt: new Date().toISOString(),
+    updatedBy: actor?.fullName || 'Staff'
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'handover_batches', id), {
+      ...full,
+      updatedAtServer: serverTimestamp()
+    }, { merge: true });
+  } else {
+    const state = loadDemoDB();
+    const bucket = ensureSchoolBucket(state, schoolId);
+    if (!bucket.handoverBatches) bucket.handoverBatches = [];
+    const idx = bucket.handoverBatches.findIndex((x) => x.id === id);
+    if (idx >= 0) bucket.handoverBatches[idx] = { ...bucket.handoverBatches[idx], ...full };
+    else bucket.handoverBatches.unshift(full);
+    saveDemoDB(state);
+  }
+  await appendAuditLog(schoolId, {
+    action: full.level === 'owner' ? 'HANDOVER_SUBMITTED_TO_OWNER' : 'HANDOVER_SUBMITTED_TO_OPERATOR',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `${full.date} | ${full.grade || 'ALL GRADES'} -> ${full.status}`
+  }, mode);
+  return full;
 }
 
 export async function createLinkedUserAccount({
@@ -234,14 +294,16 @@ export async function createLinkedUserAccount({
   password,
   fullName,
   role,
+  phone = '',
+  gmail = '',
   campusId = 'all',
   linkedStudentIds = [],
   mode = 'demo'
 }) {
-  const cleanId = String(loginId || '').trim().toLowerCase();
-  const syntheticEmail = cleanId.includes('@')
-    ? cleanId
-    : `${cleanId}.${String(schoolCode || 'erp').trim().toLowerCase()}@internationalschool.erp`;
+  const info = normalizeLoginIdentifier(schoolCode, loginId || gmail || phone);
+  const cleanId = info.cleanId;
+  const syntheticEmail = info.email;
+  const cleanPhone = String(phone || '').replace(/[\s\-+()]/g, '');
 
   if (mode === 'live' && isFirebaseConfigured() && db) {
     // Guardrail #4: Use Secondary Auth Instance so current Owner/Operator is NEVER logged out!
@@ -253,7 +315,9 @@ export async function createLinkedUserAccount({
       role,
       fullName: normalizeMyanmarText(fullName),
       loginId: cleanId,
-      email: syntheticEmail,
+      email: String(gmail || syntheticEmail).trim().toLowerCase(),
+      authEmail: syntheticEmail,
+      phone: cleanPhone,
       schoolId,
       campusId,
       linkedStudentIds,
@@ -273,7 +337,9 @@ export async function createLinkedUserAccount({
     role,
     fullName: normalizeMyanmarText(fullName),
     loginId: cleanId,
-    email: syntheticEmail,
+    email: String(gmail || syntheticEmail).trim().toLowerCase(),
+    authEmail: syntheticEmail,
+    phone: cleanPhone,
     schoolId,
     campusId,
     linkedStudentIds,
@@ -357,7 +423,7 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
       students, invoices, payments, attendance, staff, leaves, payrolls, ledger, auditLogs, notifications,
       uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, canteenWallets, canteenTxns,
       libraryBooks, libraryLoans, timetable, homeworks, ptcSlots,
-      gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
+      handoverBatches, gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
     ] = await Promise.all([
       col('students', 300), col('invoices', 200), col('payments', 200), col('attendance', 250),
       col('staff', 150), col('leaves', 100), col('payrolls', 150), col('ledger', 200, isAdmin),
@@ -365,14 +431,14 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
       col('uniform_items', 150), col('uniform_sales', 150), col('bus_routes', 50), col('bus_logs', 200),
       col('gate_passes', 120), col('canteen_menu', 80), col('canteen_wallets', 250), col('canteen_txns', 200),
       col('library_books', 250), col('library_loans', 200), col('timetable', 200), col('homeworks', 120), col('ptc_slots', 120),
-      col('grade_reports', 200), col('maker_checker_requests', 120), col('security_deposits', 150), col('dunning_logs', 150), col('safeguarding_cases', 100, isVaultAllowed), col('sen_iep_plans', 120), col('expat_docs', 100), col('eca_clubs', 60), col('campus_visitors', 150), col('alumni_records', 200)
+      col('handover_batches', 200), col('grade_reports', 200), col('maker_checker_requests', 120), col('security_deposits', 150), col('dunning_logs', 150), col('safeguarding_cases', 100, isVaultAllowed), col('sen_iep_plans', 120), col('expat_docs', 100), col('eca_clubs', 60), col('campus_visitors', 150), col('alumni_records', 200)
     ]);
     return {
       students: students.map(normalizeStudent), invoices: invoices.map(normalizeInvoice), payments: payments.map(normalizePayment),
       attendance, staff, leaves, payrolls, ledger, auditLogs, notifications,
       uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, canteenWallets, canteenTxns,
       libraryBooks, libraryLoans, timetable, homeworks, ptcSlots,
-      gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
+      handoverBatches, gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
     };
   }
   const state = loadDemoDB();
@@ -387,7 +453,7 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
     payrolls: bucket.payrolls,
     ledger: bucket.ledger || [], auditLogs: bucket.auditLogs || [], notifications: bucket.notifications || [],
     uniformItems: bucket.uniformItems || [], uniformSales: bucket.uniformSales || [], busRoutes: bucket.busRoutes || [], busLogs: bucket.busLogs || [], gatePasses: bucket.gatePasses || [], canteenMenu: bucket.canteenMenu || [], canteenWallets: bucket.canteenWallets || [], canteenTxns: bucket.canteenTxns || [], libraryBooks: bucket.libraryBooks || [], libraryLoans: bucket.libraryLoans || [], timetable: bucket.timetable || [], homeworks: bucket.homeworks || [], ptcSlots: bucket.ptcSlots || [],
-    gradeReports: bucket.gradeReports || [], makerCheckerRequests: bucket.makerCheckerRequests || [], securityDeposits: bucket.securityDeposits || [], dunningLogs: bucket.dunningLogs || [], safeguardingCases: bucket.safeguardingCases || [], senIepPlans: bucket.senIepPlans || [], expatDocs: bucket.expatDocs || [], ecaClubs: bucket.ecaClubs || [], campusVisitors: bucket.campusVisitors || [], alumniRecords: bucket.alumniRecords || []
+    handoverBatches: bucket.handoverBatches || [], gradeReports: bucket.gradeReports || [], makerCheckerRequests: bucket.makerCheckerRequests || [], securityDeposits: bucket.securityDeposits || [], dunningLogs: bucket.dunningLogs || [], safeguardingCases: bucket.safeguardingCases || [], senIepPlans: bucket.senIepPlans || [], expatDocs: bucket.expatDocs || [], ecaClubs: bucket.ecaClubs || [], campusVisitors: bucket.campusVisitors || [], alumniRecords: bucket.alumniRecords || []
   };
 }
 
