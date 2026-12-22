@@ -31,25 +31,66 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
 
-      - name: Prepare Capacitor Android Project
+      - name: Prepare Capacitor Android Project & Enable Native Google Sign-In
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
-          npx cap sync android
+          python3 - <<'PY'
+          import re
+          path = "android/variables.gradle"
+          with open(path, "r", encoding="utf-8") as f:
+              txt = f.read()
+          if "rgcfaIncludeGoogle" not in txt:
+              txt = re.sub(r"(\n\}\s*)$", "\n    rgcfaIncludeGoogle = true\n}", txt, count=1)
+          txt = re.sub(r"minSdkVersion\s*=\s*2[0-2]\b", "minSdkVersion = 23", txt)
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(txt)
+          print("=== Updated android/variables.gradle ===")
+          print(txt)
+          PY
 
-      - name: Inject google-services.json (If Secret Provided)
+      - name: Inject & Validate google-services.json (Required for Native Google Sign-In)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            echo "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "Injected google-services.json successfully."
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "Injected android/app/google-services.json."
+            python3 - <<'PY'
+          import json
+          with open("android/app/google-services.json", "r", encoding="utf-8") as f:
+              gs = json.load(f)
+          clients = gs.get("client", [])
+          matched = None
+          for c in clients:
+              pkg = c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              if pkg == "com.internationalschool.erp":
+                  matched = c
+                  break
+          if not matched:
+              print("::error::google-services.json does NOT contain package com.internationalschool.erp!")
+              exit(1)
+          oauths = matched.get("oauth_client", [])
+          web_clients = [o for o in oauths if o.get("client_type") == 3]
+          android_clients = [o for o in oauths if o.get("client_type") == 1]
+          print(f"Found package com.internationalschool.erp | Web OAuth (type 3): {len(web_clients)} | Android SHA-1 (type 1): {len(android_clients)}")
+          for a in android_clients:
+              cert = a.get("android_info", {}).get("certificate_hash", "")
+              print(f"  Registered SHA-1 in google-services.json: {cert}")
+          if not web_clients:
+              print("::warning::No client_type 3 (Web OAuth) in google-services.json! Enable Google in Firebase Console -> Authentication -> Sign-in method, then re-download google-services.json.")
+          if not android_clients:
+              print("::warning::No client_type 1 (Android SHA-1) in google-services.json! Add this APK's SHA-1 fingerprint in Firebase Console -> Project settings -> Android app, then re-download google-services.json.")
+          PY
           else
-            echo "Notice: GOOGLE_SERVICES_JSON secret not set; building without native google-services.json."
+            echo "::warning::GOOGLE_SERVICES_JSON secret is NOT set! Native Google Sign-In will fail with Error 10 / 12500 until you add it."
           fi
 
-      - name: Build Signed Release APK or Debug APK Fallback
+      - name: Sync Capacitor Android Project
+        run: npx cap sync android
+
+      - name: Build Signed Release APK or Debug APK Fallback & Print SHA-1
         id: build_apk
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -61,6 +102,8 @@ jobs:
           chmod +x gradlew
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/release-keystore.jks
+            echo "=== COPY THIS SHA-1 / SHA-256 INTO FIREBASE CONSOLE (ANDROID APP) ==="
+            keytool -list -v -keystore app/release-keystore.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" | grep -E "SHA1:|SHA256:" || true
             ./gradlew assembleRelease \
               -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
@@ -85,13 +128,17 @@ jobs:
               exit 1
             fi
             rm -f app/release-keystore.jks
-            echo "apk_type=Signed Release APK" >> "$GITHUB_OUTPUT"
+            echo "apk_type=Signed Release APK (Native Google Sign-In)" >> "$GITHUB_OUTPUT"
             echo "apk_file=International-School-ERP-Signed.apk" >> "$GITHUB_OUTPUT"
           else
             echo "Keystore secrets not set — building Debug APK."
             ./gradlew assembleDebug
+            if [ -f ~/.android/debug.keystore ]; then
+              echo "=== COPY THIS DEBUG SHA-1 / SHA-256 INTO FIREBASE CONSOLE (ANDROID APP) ==="
+              keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+            fi
             cp app/build/outputs/apk/debug/app-debug.apk ../International-School-ERP-Debug.apk
-            echo "apk_type=Debug APK (Keystore Secrets not set yet)" >> "$GITHUB_OUTPUT"
+            echo "apk_type=Debug APK (Native Google Sign-In)" >> "$GITHUB_OUTPUT"
             echo "apk_file=International-School-ERP-Debug.apk" >> "$GITHUB_OUTPUT"
           fi
 
@@ -105,8 +152,8 @@ jobs:
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.${{ github.run_number }}
-          name: International School ERP v3.0.${{ github.run_number }} (${{ steps.build_apk.outputs.apk_type }})
+          tag_name: v3.1.${{ github.run_number }}
+          name: International School ERP v3.1.${{ github.run_number }} (${{ steps.build_apk.outputs.apk_type }})
           files: International-School-ERP-*.apk
           body: |
             Automated build from commit ${{ github.sha }}
