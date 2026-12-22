@@ -11,6 +11,7 @@ import HrPayrollPage from './pages/HrPayrollPage';
 import LedgerReportsPage from './pages/LedgerReportsPage';
 import ParentPortalPage from './pages/ParentPortalPage';
 import SettingsPage from './pages/SettingsPage';
+import UserGuidePage from './pages/UserGuidePage';
 import UniformPosPage from './pages/UniformPosPage';
 import BusFerryPage from './pages/BusFerryPage';
 import GatePassPage from './pages/GatePassPage';
@@ -77,6 +78,7 @@ function MainRouter() {
           {activePage === 'ledger' && <LedgerReportsPage />}
           {activePage === 'parent' && <ParentPortalPage />}
           {activePage === 'settings' && <SettingsPage />}
+          {activePage === 'user_guide' && <UserGuidePage />}
         </Layout>
       )}
 
