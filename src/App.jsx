@@ -53,32 +53,39 @@ function MainRouter() {
     );
   }
 
+  const isFounder = currentUser?.role === 'founder';
+
   return (
     <>
       {!currentUser ? (
         <LoginPage />
       ) : (
         <Layout>
-          {activePage === 'founder' && <FounderPanel />}
-          {activePage === 'dashboard' && <DashboardPage />}
-          {activePage === 'students' && <StudentsPage />}
-          {activePage === 'attendance' && <AttendancePage />}
-          {activePage === 'billing' && <BillingPaymentsPage />}
-          {activePage === 'hr' && <HrPayrollPage />}
-          {activePage === 'uniform_pos' && <UniformPosPage />}
-          {activePage === 'bus_ferry' && <BusFerryPage />}
-          {activePage === 'gate_pass' && <GatePassPage />}
-          {activePage === 'canteen' && <CanteenWalletPage />}
-          {activePage === 'library' && <LibraryPage />}
-          {activePage === 'timetable' && <TimetableHomeworkPage />}
-          {activePage === 'grading' && <GradingReportPage />}
-          {activePage === 'maker_checker' && <MakerCheckerDunningPage />}
-          {activePage === 'safeguarding' && <SafeguardingSenPage />}
-          {activePage === 'expat_eca' && <ExpatEcaVisitorAlumniPage />}
-          {activePage === 'ledger' && <LedgerReportsPage />}
-          {activePage === 'parent' && <ParentPortalPage />}
-          {activePage === 'settings' && <SettingsPage />}
-          {activePage === 'user_guide' && <UserGuidePage />}
+          {isFounder ? (
+            <FounderPanel />
+          ) : (
+            <>
+              {activePage === 'dashboard' && <DashboardPage />}
+              {activePage === 'students' && <StudentsPage />}
+              {activePage === 'attendance' && <AttendancePage />}
+              {activePage === 'billing' && <BillingPaymentsPage />}
+              {activePage === 'hr' && <HrPayrollPage />}
+              {activePage === 'uniform_pos' && <UniformPosPage />}
+              {activePage === 'bus_ferry' && <BusFerryPage />}
+              {activePage === 'gate_pass' && <GatePassPage />}
+              {activePage === 'canteen' && <CanteenWalletPage />}
+              {activePage === 'library' && <LibraryPage />}
+              {activePage === 'timetable' && <TimetableHomeworkPage />}
+              {activePage === 'grading' && <GradingReportPage />}
+              {activePage === 'maker_checker' && <MakerCheckerDunningPage />}
+              {activePage === 'safeguarding' && <SafeguardingSenPage />}
+              {activePage === 'expat_eca' && <ExpatEcaVisitorAlumniPage />}
+              {activePage === 'ledger' && <LedgerReportsPage />}
+              {activePage === 'parent' && <ParentPortalPage />}
+              {activePage === 'settings' && <SettingsPage />}
+              {activePage === 'user_guide' && <UserGuidePage />}
+            </>
+          )}
         </Layout>
       )}
 
