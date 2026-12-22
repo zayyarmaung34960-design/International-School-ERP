@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { QrCode, CheckCircle2, Clock, XCircle, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { normalizeScannerInput } from '../utils/barcode';
-import { markAttendanceRecord } from '../services/erpService';
+import { markAttendanceRecord, saveHandoverBatch } from '../services/erpService';
 import Avatar from '../components/Avatar';
 
 export default function AttendancePage() {
@@ -96,6 +96,100 @@ export default function AttendancePage() {
       </form>
 
       {/* Roll Call Table */}
+      {/* Handover Escalation Bar: Parent <-> Teacher -> Operator -> Owner */}
+      {(() => {
+        const isFounder = currentUser?.role === 'founder';
+        const isTeacher = currentUser?.role === 'teacher';
+        const isOperator = currentUser?.role === 'operator';
+        const isOwner = currentUser?.role === 'owner';
+        const allBatches = (workspace.handoverBatches || []).filter((b) => b.date === date);
+        const ownerBatch = allBatches.find((b) => b.level === 'owner');
+        const uniqueGrades = Array.from(new Set(students.map((s) => s.grade || 'Unassigned')));
+        const submittedGrades = allBatches.filter((b) => b.level === 'operator' && b.status === 'submitted_to_operator').map((b) => b.grade);
+
+        const handleTeacherSubmit = async (gradeName) => {
+          const gradeStudents = students.filter((s) => (s.grade || 'Unassigned') === gradeName);
+          const presentCnt = gradeStudents.filter((s) => (attMap.get(s.id)?.status || '') === 'present').length;
+          await saveHandoverBatch(activeSchoolId, {
+            date,
+            grade: gradeName,
+            level: 'operator',
+            status: 'submitted_to_operator',
+            totalCount: gradeStudents.length,
+            presentCount: presentCnt,
+            submittedBy: currentUser?.fullName || 'Teacher',
+            submittedAt: new Date().toISOString()
+          }, currentUser, mode);
+          await refreshData();
+          showToast(`${gradeName} လူစုံစာရင်း Operator ထံ ပေးပို့ပြီးပါပြီ`);
+        };
+
+        const handleOperatorSubmitAll = async () => {
+          await saveHandoverBatch(activeSchoolId, {
+            id: `hb_${date}_OWNER_SUMMARY`,
+            date,
+            grade: 'ALL GRADES',
+            level: 'owner',
+            status: 'submitted_to_owner',
+            totalCount: students.length,
+            presentCount: students.filter((s) => (attMap.get(s.id)?.status || '') === 'present').length,
+            submittedGradesCount: submittedGrades.length,
+            totalGradesCount: uniqueGrades.length,
+            submittedBy: currentUser?.fullName || 'Operator',
+            submittedAt: new Date().toISOString()
+          }, currentUser, mode);
+          await refreshData();
+          showToast('အတန်းအားလုံး၏ စာရင်းချုပ်ကို Owner ထံ ပေးပို့ပြီးပါပြီ');
+        };
+
+        return (
+          <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs sm:text-sm font-extrabold text-indigo-950">
+                  အဆင့်ဆင့် အကြို/အပို့ စာရင်းပေးပို့မှု (Teacher → Operator → Owner)
+                </h3>
+                <p className="text-[11px] text-indigo-700">
+                  နေ့စွဲ: {date} • ပေးပို့ပြီးအတန်း: {submittedGrades.length} / {uniqueGrades.length}
+                  {ownerBatch ? ' • ✅ Owner ထံ ပေးပို့ပြီး' : ''}
+                  {isFounder ? ' • 👁 Founder Read-Only' : ''}
+                </p>
+              </div>
+              {!isFounder && (isOperator || isOwner) && (
+                <button
+                  type="button"
+                  onClick={handleOperatorSubmitAll}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold shadow-sm"
+                >
+                  အတန်းအားလုံးစာရင်း Owner ထံ ပေးပို့မည်
+                </button>
+              )}
+            </div>
+            {!isFounder && (isTeacher || isOperator || isOwner) && uniqueGrades.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {uniqueGrades.map((g) => {
+                  const done = submittedGrades.includes(g);
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => handleTeacherSubmit(g)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+                        done
+                          ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                          : 'bg-white border-indigo-200 text-indigo-800 hover:bg-indigo-100'
+                      }`}
+                    >
+                      {done ? `✓ ${g} (Operator ထံပို့ပြီး)` : `↗ ${g} စာရင်း Operator ထံပို့မည်`}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
