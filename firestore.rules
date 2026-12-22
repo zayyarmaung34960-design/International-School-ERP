@@ -4,27 +4,66 @@ service cloud.firestore {
     function isSignedIn() {
       return request.auth != null;
     }
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
     function userDoc() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
     function isFounder() {
-      return isSignedIn() && userDoc().role == 'founder';
+      return hasUserDoc() && userDoc().role == 'founder';
+    }
+    function schoolData(schoolId) {
+      return get(/databases/$(database)/documents/schools/$(schoolId)).data;
+    }
+    function isSchoolWritable(schoolId) {
+      return schoolData(schoolId).status != 'suspended' && schoolData(schoolId).status != 'deleted';
     }
     function belongsToSchool(schoolId) {
-      return isSignedIn() && (userDoc().role == 'founder' || userDoc().schoolId == schoolId);
+      return hasUserDoc() && (userDoc().role == 'founder' || userDoc().schoolId == schoolId);
+    }
+    function isSchoolMember(schoolId) {
+      return hasUserDoc() && userDoc().schoolId == schoolId && isSchoolWritable(schoolId);
     }
     function isSchoolAdmin(schoolId) {
-      return isSignedIn() && (
-        userDoc().role == 'founder' ||
-        (userDoc().schoolId == schoolId && userDoc().role in ['owner', 'operator'])
-      );
+      return hasUserDoc() && userDoc().schoolId == schoolId && userDoc().role in ['owner', 'operator'] && isSchoolWritable(schoolId);
+    }
+    function isSchoolOwner(schoolId) {
+      return hasUserDoc() && userDoc().schoolId == schoolId && userDoc().role == 'owner';
     }
 
-    // Unified user profiles (supports Google + ID/Password linkage & remote sessionVersion kill)
+    // One-time first-user Founder bootstrap lock
+    match /config/bootstrap {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && !exists(/databases/$(database)/documents/config/bootstrap);
+      allow update, delete: if false;
+    }
+
+    // Global SaaS announcements (Founder writes; everyone reads)
+    match /config/announcements {
+      allow read: if isSignedIn();
+      allow create, update: if isFounder();
+      allow delete: if false;
+    }
+
+    // Unified user profiles (Google + Gmail/PW + Phone/PW + Code/PW linked to single profile)
     match /users/{uid} {
-      allow read: if isSignedIn() && (request.auth.uid == uid || isFounder() || resource.data.schoolId == userDoc().schoolId);
-      allow create: if isSignedIn() && (isFounder() || isSchoolAdmin(request.resource.data.schoolId) || request.auth.uid == uid);
-      allow update: if isSignedIn() && (request.auth.uid == uid || isFounder() || isSchoolAdmin(resource.data.schoolId));
+      allow read: if isSignedIn() && (
+        request.auth.uid == uid ||
+        isFounder() ||
+        (hasUserDoc() && resource.data.schoolId == userDoc().schoolId)
+      );
+      allow create: if isSignedIn() && (
+        request.auth.uid == uid ||
+        isFounder() ||
+        isSchoolAdmin(request.resource.data.schoolId)
+      );
+      allow update: if isSignedIn() && (
+        request.auth.uid == uid ||
+        isFounder() ||
+        isSchoolOwner(resource.data.schoolId) ||
+        (isSchoolAdmin(resource.data.schoolId) && resource.data.role != 'owner')
+      );
       allow delete: if isFounder();
     }
 
@@ -34,26 +73,23 @@ service cloud.firestore {
       allow create, delete: if isFounder();
       allow update: if isFounder() || isSchoolAdmin(schoolId);
 
-
-      // Confidential Child Safeguarding Vault (STRICTLY Founder & Owner ONLY — blocked for Operator/Teacher/Parent)
+      // Confidential Child Safeguarding Vault (Founder Read-Only; Owner Read/Write)
       match /safeguarding_cases/{caseId} {
-        allow read, create, update: if isSignedIn() && (
-          userDoc().role == 'founder' ||
-          (userDoc().schoolId == schoolId && userDoc().role == 'owner')
-        );
+        allow read: if isFounder() || isSchoolOwner(schoolId);
+        allow create, update: if isSchoolOwner(schoolId) && isSchoolWritable(schoolId);
         allow delete: if false;
       }
 
       // Append-only immutable audit logs (NEVER update or delete)
       match /audit_logs/{logId} {
-        allow read: if isSchoolAdmin(schoolId);
-        allow create: if belongsToSchool(schoolId);
+        allow read: if isFounder() || (hasUserDoc() && userDoc().schoolId == schoolId && userDoc().role in ['owner', 'operator']);
+        allow create: if hasUserDoc() && userDoc().schoolId == schoolId;
         allow update, delete: if false;
       }
 
-      // Append-only financial ledger (NEVER delete; corrections via reversal entry)
+      // Append-only financial ledger (Founder Read-Only; Owner/Operator create)
       match /ledger/{entryId} {
-        allow read: if isSchoolAdmin(schoolId);
+        allow read: if isFounder() || (hasUserDoc() && userDoc().schoolId == schoolId && userDoc().role in ['owner', 'operator']);
         allow create: if isSchoolAdmin(schoolId);
         allow update, delete: if false;
       }
@@ -61,13 +97,14 @@ service cloud.firestore {
       // Separate media_blobs collection for compressed photos & payment receipts
       match /media_blobs/{blobId} {
         allow read: if belongsToSchool(schoolId);
-        allow create: if belongsToSchool(schoolId);
+        allow create: if isSchoolMember(schoolId);
         allow update, delete: if isSchoolAdmin(schoolId);
       }
 
       // Daily anti-duplicate cron lock documents
       match /cron_locks/{lockId} {
-        allow read, create: if isSchoolAdmin(schoolId);
+        allow read: if isFounder() || (hasUserDoc() && userDoc().schoolId == schoolId && userDoc().role in ['owner', 'operator']);
+        allow create: if isSchoolAdmin(schoolId);
         allow update, delete: if false;
       }
 
@@ -77,11 +114,11 @@ service cloud.firestore {
         allow write: if isSchoolAdmin(schoolId);
       }
 
-      // Core operational collections (students, attendance, invoices, payments, staff, leaves, payroll, notifications)
+      // Operational collections — STRICTLY READ-ONLY FOR FOUNDER & SUSPENDED/EXPIRED SCHOOLS
       match /{subCol}/{docId} {
         allow read: if belongsToSchool(schoolId);
-        allow create, update: if belongsToSchool(schoolId);
-        allow delete: if isFounder(); // Guardrail #11: Enforce Soft Delete (isArchived: true)
+        allow create, update: if isSchoolMember(schoolId);
+        allow delete: if false;
       }
     }
   }
