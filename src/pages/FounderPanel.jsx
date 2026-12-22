@@ -211,7 +211,7 @@ export default function FounderPanel() {
           </div>
           <h1 className="text-2xl font-extrabold mt-1">International School ERP — Founder Panel</h1>
           <p className="text-xs text-indigo-200 mt-1">
-            ကျောင်းအားလုံး၏ Function တိုင်းကို အဖွင့်/အပိတ် Master Control နှင့် စိတ်ကြိုက်ပြင်ဆင်မှု ထိန်းချုပ်ခန်း
+            လစဉ်ကြေး/နှစ်စဉ်ကြေး စီမံခန့်ခွဲမှုနှင့် Owner အကောင့် ထိန်းချုပ်ခန်း — ကျောင်းတွင်းဒေတာများကို Founder ဝင်ကြည့်ခွင့် လုံးဝမရှိပါ
           </p>
         </div>
         <button
