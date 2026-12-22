@@ -417,7 +417,7 @@ export default function ParentPortalPage() {
                   )}
                 </div>
               );
-            }}
+            })}
           </div>
 
           {isFeatureActive(activeSchool, 'multi_curriculum_grading') && (
