@@ -5,6 +5,7 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  deleteDoc,
   query,
   orderBy,
   limit,
@@ -162,12 +163,54 @@ export async function signOutGoogleNative() {
   }
 }
 
+function makeAliasKeys({ schoolCode, gmail, phone, loginCode }) {
+  const keys = [];
+  const g = String(gmail || '').trim().toLowerCase();
+  if (g && g.includes('@')) keys.push(`email_${g.replace(/[^a-z0-9@._-]/g, '_')}`);
+  const digits = String(phone || '').replace(/[\s\-+()]/g, '');
+  if (/^\d{7,15}$/.test(digits)) keys.push(`phone_${digits}`);
+  const code = String(loginCode || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  const sc = String(schoolCode || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  if (code && sc) keys.push(`code_${sc}__${code}`);
+  return Array.from(new Set(keys));
+}
+
+export function normalizeLoginIdentifier(schoolCode, loginId) {
+  const raw = String(loginId || '').trim();
+  const clean = raw.toLowerCase();
+  if (clean.includes('@')) {
+    return {
+      kind: 'email',
+      email: clean,
+      aliasKey: `email_${clean.replace(/[^a-z0-9@._-]/g, '_')}`,
+      cleanId: clean
+    };
+  }
+  const digits = raw.replace(/[\s\-+()]/g, '');
+  if (/^\d{7,15}$/.test(digits)) {
+    return {
+      kind: 'phone',
+      email: `ph_${digits}@internationalschool.erp`,
+      aliasKey: `phone_${digits}`,
+      phone: digits,
+      cleanId: digits
+    };
+  }
+  const sc = String(schoolCode || 'erp').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  const codeClean = clean.replace(/[^a-z0-9._-]/g, '');
+  return {
+    kind: 'code',
+    email: `${codeClean}.${sc}@internationalschool.erp`,
+    aliasKey: `code_${sc}__${codeClean}`,
+    cleanId: codeClean
+  };
+}
+
 export async function loginWithGoogleLive() {
   if (!isFirebaseConfigured() || !auth) throw new Error('Firebase is not configured yet.');
   let res;
   try {
     if (Capacitor.isNativePlatform()) {
-      // Native Android Google Sign-In (Google Play Services — NO WebView popup, NO firebaseapp.com redirect!)
       const nativeResult = await FirebaseAuthentication.signInWithGoogle();
       const idToken = nativeResult?.credential?.idToken;
       if (!idToken) {
@@ -176,7 +219,6 @@ export async function loginWithGoogleLive() {
       const credential = GoogleAuthProvider.credential(idToken);
       res = await signInWithCredential(auth, credential);
     } else {
-      // Web Browser Popup Sign-In
       res = await signInWithPopup(auth, googleProvider);
     }
   } catch (err) {
@@ -188,72 +230,70 @@ export async function loginWithGoogleLive() {
   if (snap.exists()) {
     return { uid: u.uid, ...snap.data() };
   }
-  // Safe first-user Founder bootstrap using config/bootstrap (no broad users collection read needed!)
-  let assignedRole = 'parent';
+
+  // First-time Founder bootstrap ONLY (when config/bootstrap does not exist yet)
   try {
     const bootRef = doc(db, 'config', 'bootstrap');
     const bootSnap = await getDoc(bootRef);
     if (!bootSnap.exists()) {
-      assignedRole = 'founder';
       await setDoc(bootRef, { founderUid: u.uid, founderEmail: u.email || '', createdAt: serverTimestamp() });
+      const profile = {
+        uid: u.uid,
+        role: 'founder',
+        fullName: u.displayName || u.email?.split('@')[0] || 'App Founder',
+        email: u.email || '',
+        loginId: u.email || u.uid.slice(0, 8),
+        schoolId: null,
+        campusId: 'all',
+        sessionVersion: 1,
+        photoBlobId: null,
+        createdAt: serverTimestamp()
+      };
+      await setDoc(userRef, profile);
+      return profile;
     }
   } catch {
-    assignedRole = 'parent';
+    // not bootstrap founder
   }
-  const profile = {
-    uid: u.uid,
-    role: assignedRole,
-    fullName: u.displayName || u.email?.split('@')[0] || 'User',
-    email: u.email || '',
-    loginId: u.email || u.uid.slice(0, 8),
-    schoolId: null,
-    campusId: 'all',
-    sessionVersion: 1,
-    photoBlobId: null,
-    createdAt: serverTimestamp()
-  };
-  await setDoc(userRef, profile);
-  return profile;
-}
 
-export function normalizeLoginIdentifier(schoolCode, loginId) {
-  const raw = String(loginId || '').trim();
-  const clean = raw.toLowerCase();
-  if (clean.includes('@')) return { kind: 'email', email: clean, cleanId: clean };
-  const digits = raw.replace(/[\s\-+()]/g, '');
-  if (/^\d{7,15}$/.test(digits)) {
-    return {
-      kind: 'phone',
-      email: `ph_${digits}@internationalschool.erp`,
-      phone: digits,
-      cleanId: digits
-    };
-  }
-  const sc = String(schoolCode || 'erp').trim().toLowerCase();
-  return {
-    kind: 'code',
-    email: `${clean}.${sc}@internationalschool.erp`,
-    cleanId: clean
-  };
+  // STRICT NO SELF-SIGNUP: Reject unregistered Google accounts immediately
+  await signOutGoogleNative();
+  try { await signOut(auth); } catch {}
+  throw new Error(
+    `ဤ Google Account (${u.email || ''}) ကို စနစ်တွင် ခွင့်ပြုမှတ်ပုံတင်မထားသေးပါ။ ကျောင်းပိုင်ရှင် (သို့မဟုတ် သက်ဆိုင်ရာ ဆရာ/ဆရာမ) ထံ အကောင့်အရင် ဖွင့်ခိုင်းပါ။`
+  );
 }
 
 export async function loginWithIdPasswordLive(schoolCode, loginId, password) {
   if (!isFirebaseConfigured() || !auth) throw new Error('Firebase is not configured yet.');
   const info = normalizeLoginIdentifier(schoolCode, loginId);
+  let targetAuthEmail = info.email;
+
+  // Resolve alias first so Gmail+PW, Phone+PW, and Code+PW all sign into the same Auth UID
+  try {
+    const aliasSnap = await getDoc(doc(db, 'login_aliases', info.aliasKey));
+    if (aliasSnap.exists() && aliasSnap.data()?.authEmail) {
+      targetAuthEmail = aliasSnap.data().authEmail;
+    }
+  } catch {
+    // fallback to synthetic/direct email
+  }
+
   let res;
   try {
-    res = await signInWithEmailAndPassword(auth, info.email, password);
+    res = await signInWithEmailAndPassword(auth, targetAuthEmail, password);
   } catch (err) {
-    // Fallback: if user typed a phone number or code tied to a school-scoped account
-    if (info.kind === 'phone') {
+    if (info.kind === 'phone' && targetAuthEmail === info.email) {
       const sc = String(schoolCode || 'erp').trim().toLowerCase();
       res = await signInWithEmailAndPassword(auth, `${info.phone}.${sc}@internationalschool.erp`, password);
+    } else if (err?.code === 'auth/invalid-credential' || err?.code === 'auth/user-not-found' || err?.code === 'auth/wrong-password') {
+      throw new Error('Gmail / ဖုန်းနံပါတ် / Login Code သို့မဟုတ် Password မှားနေပါသည်။');
     } else {
       throw err;
     }
   }
   const snap = await getDoc(doc(db, 'users', res.user.uid));
-  if (!snap.exists()) throw new Error('User profile record not found.');
+  if (!snap.exists()) throw new Error('အသုံးပြုသူ Profile မှတ်တမ်း မတွေ့ပါ — Admin ထံ ဆက်သွယ်ပါ။');
   return { uid: res.user.uid, ...snap.data() };
 }
 
@@ -301,25 +341,50 @@ export async function createLinkedUserAccount({
   linkedStudentIds = [],
   mode = 'demo'
 }) {
-  const info = normalizeLoginIdentifier(schoolCode, loginId || gmail || phone);
-  const cleanId = info.cleanId;
-  const syntheticEmail = info.email;
+  const cleanGmail = String(gmail || '').trim().toLowerCase();
   const cleanPhone = String(phone || '').replace(/[\s\-+()]/g, '');
+  const cleanCode = String(loginId || '').trim().toLowerCase();
+  // Primary auth identifier priority: Gmail (so Google Sign-In works on same Gmail) > Phone > LoginCode
+  const primaryRaw = cleanGmail && cleanGmail.includes('@') ? cleanGmail : (cleanPhone || cleanCode);
+  if (!primaryRaw) {
+    throw new Error('Gmail, ဖုန်းနံပါတ် သို့မဟုတ် Login Code တစ်ခုခု ဖြည့်သွင်းပေးပါ။');
+  }
+  const pw = String(password || '').trim();
+  if (pw.length < 6) {
+    throw new Error('Password သည် အနည်းဆုံး ၆ လုံး ရှိရပါမည်။');
+  }
+  const info = normalizeLoginIdentifier(schoolCode, primaryRaw);
+  const authEmail = info.email;
+  const aliasKeys = makeAliasKeys({
+    schoolCode,
+    gmail: cleanGmail,
+    phone: cleanPhone,
+    loginCode: cleanCode || info.cleanId
+  });
 
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    // Guardrail #4: Use Secondary Auth Instance so current Owner/Operator is NEVER logged out!
+    // Use Secondary Auth Instance so current Founder/Owner/Operator/Teacher stays logged in
     const secAuth = getSecondaryAuth();
-    const cred = await createUserWithEmailAndPassword(secAuth, syntheticEmail, password);
-    const uid = cred.user.uid;
+    let uid;
+    try {
+      const cred = await createUserWithEmailAndPassword(secAuth, authEmail, pw);
+      uid = cred.user.uid;
+    } catch (err) {
+      if (err?.code === 'auth/email-already-in-use') {
+        throw new Error(`ဤ Gmail / ဖုန်းနံပါတ် (${authEmail}) ဖြင့် အကောင့် ရှိပြီးသား ဖြစ်နေပါသည်။`);
+      }
+      throw err;
+    }
     const profile = {
       uid,
       role,
       fullName: normalizeMyanmarText(fullName),
-      loginId: cleanId,
-      email: String(gmail || syntheticEmail).trim().toLowerCase(),
-      authEmail: syntheticEmail,
+      loginId: cleanCode || info.cleanId,
+      email: cleanGmail || '',
+      authEmail,
       phone: cleanPhone,
       schoolId,
+      schoolCode: String(schoolCode || '').toUpperCase(),
       campusId,
       linkedStudentIds,
       sessionVersion: 1,
@@ -327,6 +392,19 @@ export async function createLinkedUserAccount({
       createdAt: serverTimestamp()
     };
     await setDoc(doc(db, 'users', uid), profile);
+    for (const ak of aliasKeys) {
+      try {
+        await setDoc(doc(db, 'login_aliases', ak), {
+          authEmail,
+          uid,
+          role,
+          schoolId,
+          updatedAt: serverTimestamp()
+        });
+      } catch (e) {
+        console.warn('Alias write skipped:', ak, e?.message);
+      }
+    }
     await signOut(secAuth);
     return profile;
   }
@@ -337,13 +415,15 @@ export async function createLinkedUserAccount({
     uid,
     role,
     fullName: normalizeMyanmarText(fullName),
-    loginId: cleanId,
-    email: String(gmail || syntheticEmail).trim().toLowerCase(),
-    authEmail: syntheticEmail,
+    loginId: cleanCode || info.cleanId,
+    email: cleanGmail || '',
+    authEmail,
     phone: cleanPhone,
     schoolId,
+    schoolCode: String(schoolCode || '').toUpperCase(),
     campusId,
     linkedStudentIds,
+    demoPassword: pw,
     sessionVersion: 1,
     photoBlobId: null,
     createdAt: new Date().toISOString()
@@ -351,6 +431,76 @@ export async function createLinkedUserAccount({
   state.users.push(profile);
   saveDemoDB(state);
   return profile;
+}
+
+export async function updateUserProfileRecord(targetUid, patch, prevUser = null, mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await updateDoc(doc(db, 'users', targetUid), { ...patch, updatedAtServer: serverTimestamp() });
+    // Keep login_aliases in sync when Gmail/Phone updated
+    if (prevUser?.schoolCode && (patch.email !== undefined || patch.phone !== undefined)) {
+      const nextKeys = makeAliasKeys({
+        schoolCode: prevUser.schoolCode,
+        gmail: patch.email !== undefined ? patch.email : prevUser.email,
+        phone: patch.phone !== undefined ? patch.phone : prevUser.phone,
+        loginCode: prevUser.loginId
+      });
+      for (const ak of nextKeys) {
+        try {
+          await setDoc(doc(db, 'login_aliases', ak), {
+            authEmail: prevUser.authEmail || prevUser.email,
+            uid: targetUid,
+            role: prevUser.role,
+            schoolId: prevUser.schoolId,
+            updatedAt: serverTimestamp()
+          }, { merge: true });
+        } catch {}
+      }
+    }
+    return;
+  }
+  const state = loadDemoDB();
+  const u = state.users.find((x) => x.uid === targetUid);
+  if (u) {
+    Object.assign(u, patch);
+    saveDemoDB(state);
+  }
+}
+
+export async function deleteOwnerUserAccount(targetUid, schoolCode, targetUser, mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    const aliasKeys = makeAliasKeys({
+      schoolCode,
+      gmail: targetUser?.email,
+      phone: targetUser?.phone,
+      loginCode: targetUser?.loginId
+    });
+    for (const ak of aliasKeys) {
+      try { await deleteDoc(doc(db, 'login_aliases', ak)); } catch {}
+    }
+    await deleteDoc(doc(db, 'users', targetUid));
+    return;
+  }
+  const state = loadDemoDB();
+  state.users = state.users.filter((u) => u.uid !== targetUid);
+  saveDemoDB(state);
+}
+
+export async function appendPlatformLog({ action, actorName, summary }, mode = 'demo') {
+  const entry = {
+    id: generateSafeCode('PLOG'),
+    action,
+    actorName: actorName || 'Founder',
+    summary,
+    createdAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    try {
+      await setDoc(doc(db, 'platform_logs', entry.id), { ...entry, createdAtServer: serverTimestamp() });
+    } catch (e) {
+      console.warn('platform_logs write skipped:', e?.message);
+    }
+  }
+  return entry;
 }
 
 export async function forceLogoutUser(targetUid, mode = 'demo') {
@@ -375,7 +525,8 @@ export async function fetchAllSchoolsAndUsers(mode = 'demo', profile = null) {
     if (profile?.role === 'founder') {
       const [schoolsSnap, usersSnap] = await Promise.all([
         getDocs(collection(db, 'schools')).catch(() => ({ docs: [] })),
-        getDocs(query(collection(db, 'users'), limit(300))).catch(() => ({ docs: [] }))
+        // Vendor privacy: query ONLY role == 'owner' so Firestore Rules pass
+        getDocs(query(collection(db, 'users'), where('role', '==', 'owner'), limit(300))).catch(() => ({ docs: [] }))
       ]);
       return {
         schools: schoolsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
@@ -407,6 +558,7 @@ export async function fetchAllSchoolsAndUsers(mode = 'demo', profile = null) {
 
 export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'founder') {
   if (!schoolId) return null;
+  if (role === 'founder' && mode === 'live') return null;
   if (mode === 'live' && isFirebaseConfigured() && db) {
     const isAdmin = ['founder', 'owner', 'operator'].includes(role);
     const isVaultAllowed = ['founder', 'owner'].includes(role);
@@ -469,10 +621,17 @@ export async function appendAuditLog(schoolId, { action, actorName, actorRole, s
     createdAt: new Date().toISOString()
   };
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    await setDoc(doc(db, 'schools', schoolId, 'audit_logs', entry.id), {
-      ...entry,
-      createdAtServer: serverTimestamp()
-    });
+    if (actorRole === 'founder') {
+      return appendPlatformLog({ action, actorName, summary }, mode);
+    }
+    try {
+      await setDoc(doc(db, 'schools', schoolId, 'audit_logs', entry.id), {
+        ...entry,
+        createdAtServer: serverTimestamp()
+      });
+    } catch (e) {
+      console.warn('audit_logs write skipped:', e?.message);
+    }
     return entry;
   }
   const state = loadDemoDB();
@@ -482,6 +641,11 @@ export async function appendAuditLog(schoolId, { action, actorName, actorRole, s
 }
 
 export async function pushNotification(schoolId, { title, body, targetRoles = ['owner', 'operator'] }, mode = 'demo') {
+  try {
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      new Notification(title || 'International School ERP', { body: body || '' });
+    }
+  } catch {}
   const note = {
     id: generateSafeCode('NTF'),
     title,
@@ -540,10 +704,9 @@ export async function createSchoolRecord(payload, actor, mode = 'demo') {
     ensureSchoolBucket(state, schoolId);
     saveDemoDB(state);
   }
-  await appendAuditLog(schoolId, {
+  await appendPlatformLog({
     action: 'SCHOOL_CREATED',
     actorName: actor?.fullName,
-    actorRole: actor?.role,
     summary: `Created school ${school.name} (${school.schoolCode})`
   }, mode);
   return school;
@@ -561,12 +724,16 @@ export async function updateSchoolRecord(schoolId, patch, actor, auditSummary, m
     }
   }
   if (auditSummary) {
-    await appendAuditLog(schoolId, {
-      action: 'SCHOOL_CONFIG_UPDATED',
-      actorName: actor?.fullName,
-      actorRole: actor?.role,
-      summary: auditSummary
-    }, mode);
+    if (actor?.role === 'founder') {
+      await appendPlatformLog({ action: 'SCHOOL_SUBSCRIPTION_UPDATED', actorName: actor?.fullName, summary: auditSummary }, mode);
+    } else {
+      await appendAuditLog(schoolId, {
+        action: 'SCHOOL_CONFIG_UPDATED',
+        actorName: actor?.fullName,
+        actorRole: actor?.role,
+        summary: auditSummary
+      }, mode);
+    }
   }
 }
 
@@ -1191,5 +1358,35 @@ export async function fetchSchoolNotifications(schoolId, role = 'all', mode = 'd
     return list.filter((n) => (!schoolId || n.schoolId === schoolId) && (n.targetRole === 'all' || n.targetRole === role)).slice(0, 25);
   } catch {
     return [];
+  }
+}
+
+export async function linkStudentToExistingUser(targetUid, studentId, mode = 'demo') {
+  if (!targetUid || !studentId) return;
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    const uRef = doc(db, 'users', targetUid);
+    const snap = await getDoc(uRef);
+    if (!snap.exists()) return;
+    const prev = Array.isArray(snap.data().linkedStudentIds) ? snap.data().linkedStudentIds : [];
+    if (!prev.includes(studentId)) {
+      await updateDoc(uRef, { linkedStudentIds: [...prev, studentId] });
+    }
+    return;
+  }
+  const state = loadDemoDB();
+  const u = state.users.find((x) => x.uid === targetUid);
+  if (u) {
+    u.linkedStudentIds = Array.from(new Set([...(u.linkedStudentIds || []), studentId]));
+    saveDemoDB(state);
+  }
+}
+
+export async function requestBrowserNotificationPermission() {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  if (Notification.permission === 'granted') return 'granted';
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return 'denied';
   }
 }
