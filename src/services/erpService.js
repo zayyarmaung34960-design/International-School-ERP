@@ -8,6 +8,7 @@ import {
   query,
   orderBy,
   limit,
+  where,
   serverTimestamp,
   increment
 } from 'firebase/firestore';
@@ -127,9 +128,18 @@ export async function loginWithGoogleLive() {
   if (snap.exists()) {
     return { uid: u.uid, ...snap.data() };
   }
-  // First-ever Google user becomes App Founder automatically if no users exist yet
-  const existingUsers = await getDocs(query(collection(db, 'users'), limit(1)));
-  const assignedRole = existingUsers.empty ? 'founder' : 'parent';
+  // Safe first-user Founder bootstrap using config/bootstrap (no broad users collection read needed!)
+  let assignedRole = 'parent';
+  try {
+    const bootRef = doc(db, 'config', 'bootstrap');
+    const bootSnap = await getDoc(bootRef);
+    if (!bootSnap.exists()) {
+      assignedRole = 'founder';
+      await setDoc(bootRef, { founderUid: u.uid, founderEmail: u.email || '', createdAt: serverTimestamp() });
+    }
+  } catch {
+    assignedRole = 'parent';
+  }
   const profile = {
     uid: u.uid,
     role: assignedRole,
@@ -233,32 +243,57 @@ export async function forceLogoutUser(targetUid, mode = 'demo') {
 }
 
 // ================= DATA FETCHERS =================
-export async function fetchAllSchoolsAndUsers(mode = 'demo') {
+export async function fetchAllSchoolsAndUsers(mode = 'demo', profile = null) {
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    const [schoolsSnap, usersSnap] = await Promise.all([
-      getDocs(collection(db, 'schools')),
-      getDocs(query(collection(db, 'users'), limit(300)))
-    ]);
-    return {
-      schools: schoolsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
-      users: usersSnap.docs.map((d) => ({ uid: d.id, ...d.data() }))
-    };
+    if (!auth?.currentUser) return { schools: [], users: [] };
+    if (profile?.role === 'founder') {
+      const [schoolsSnap, usersSnap] = await Promise.all([
+        getDocs(collection(db, 'schools')).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'users'), limit(300))).catch(() => ({ docs: [] }))
+      ]);
+      return {
+        schools: schoolsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        users: usersSnap.docs.map((d) => ({ uid: d.id, ...d.data() }))
+      };
+    }
+    // Non-founder: strictly read ONLY their own school & same-school users
+    const scList = [];
+    let uList = profile ? [profile] : [];
+    if (profile?.schoolId) {
+      try {
+        const scSnap = await getDoc(doc(db, 'schools', profile.schoolId));
+        if (scSnap.exists()) scList.push({ id: scSnap.id, ...scSnap.data() });
+      } catch {
+        // ignore
+      }
+      try {
+        const uSnap = await getDocs(query(collection(db, 'users'), where('schoolId', '==', profile.schoolId), limit(300)));
+        uList = uSnap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+      } catch {
+        // ignore
+      }
+    }
+    return { schools: scList, users: uList };
   }
   const state = loadDemoDB();
   return { schools: state.schools, users: state.users };
 }
 
-export async function fetchSchoolWorkspace(schoolId, mode = 'demo') {
+export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'founder') {
   if (!schoolId) return null;
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    const col = (name, lim = 200) =>
-      getDocs(query(collection(db, 'schools', schoolId, name), orderBy('createdAt', 'desc'), limit(lim)))
+    const isAdmin = ['founder', 'owner', 'operator'].includes(role);
+    const isVaultAllowed = ['founder', 'owner'].includes(role);
+    const col = (name, lim = 200, allowed = true) => {
+      if (!allowed) return Promise.resolve([]);
+      return getDocs(query(collection(db, 'schools', schoolId, name), orderBy('createdAt', 'desc'), limit(lim)))
         .then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() })))
         .catch(() =>
-          getDocs(query(collection(db, 'schools', schoolId, name), limit(lim))).then((s) =>
-            s.docs.map((d) => ({ id: d.id, ...d.data() }))
-          )
+          getDocs(query(collection(db, 'schools', schoolId, name), limit(lim)))
+            .then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() })))
+            .catch(() => [])
         );
+    };
     const [
       students, invoices, payments, attendance, staff, leaves, payrolls, ledger, auditLogs, notifications,
       uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, canteenWallets, canteenTxns,
@@ -266,12 +301,12 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo') {
       gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
     ] = await Promise.all([
       col('students', 300), col('invoices', 200), col('payments', 200), col('attendance', 250),
-      col('staff', 150), col('leaves', 100), col('payrolls', 150), col('ledger', 200),
-      col('audit_logs', 100), col('notifications', 60),
+      col('staff', 150), col('leaves', 100), col('payrolls', 150), col('ledger', 200, isAdmin),
+      col('audit_logs', 100, isAdmin), col('notifications', 60),
       col('uniform_items', 150), col('uniform_sales', 150), col('bus_routes', 50), col('bus_logs', 200),
       col('gate_passes', 120), col('canteen_menu', 80), col('canteen_wallets', 250), col('canteen_txns', 200),
       col('library_books', 250), col('library_loans', 200), col('timetable', 200), col('homeworks', 120), col('ptc_slots', 120),
-      col('grade_reports', 200), col('maker_checker_requests', 120), col('security_deposits', 150), col('dunning_logs', 150), col('safeguarding_cases', 100), col('sen_iep_plans', 120), col('expat_docs', 100), col('eca_clubs', 60), col('campus_visitors', 150), col('alumni_records', 200)
+      col('grade_reports', 200), col('maker_checker_requests', 120), col('security_deposits', 150), col('dunning_logs', 150), col('safeguarding_cases', 100, isVaultAllowed), col('sen_iep_plans', 120), col('expat_docs', 100), col('eca_clubs', 60), col('campus_visitors', 150), col('alumni_records', 200)
     ]);
     return {
       students: students.map(normalizeStudent), invoices: invoices.map(normalizeInvoice), payments: payments.map(normalizePayment),
