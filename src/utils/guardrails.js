@@ -187,6 +187,8 @@ export function normalizeStudent(raw = {}) {
     siblingDiscountPercent: safeInt(raw.siblingDiscountPercent, 0),
     allergies: raw.allergies || 'None',
     bloodGroup: raw.bloodGroup || '',
+    authorizedPickupName: normalizeMyanmarText(raw.authorizedPickupName || ''),
+    authorizedPickupPhone: raw.authorizedPickupPhone || '',
     photoBlobId: raw.photoBlobId || null,
     isArchived: Boolean(raw.isArchived),
     searchTokens: Array.isArray(raw.searchTokens) ? raw.searchTokens : [],
