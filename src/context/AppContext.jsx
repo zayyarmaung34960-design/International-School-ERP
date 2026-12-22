@@ -8,6 +8,7 @@ import {
   fetchSchoolWorkspace,
   loginWithGoogleLive,
   loginWithIdPasswordLive,
+  signOutGoogleNative,
   resetDemoDatabase
 } from '../services/erpService';
 
@@ -121,7 +122,7 @@ export function AppProvider({ children }) {
     }
   }, [mode, activeSchoolId, currentUser, showToast]);
 
-  // Initial Auth Boot — NEVER hangs on loading spinner
+  // Initial Auth Boot — NEVER hangs on loading spinner!
   useEffect(() => {
     let mounted = true;
     let unsubAuth = null;
@@ -136,6 +137,7 @@ export function AppProvider({ children }) {
         if (isFirebaseConfigured() && auth && mode === 'live') {
           unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
             if (!mounted) return;
+            // Skip duplicate fetch if manual loginGoogle/loginCredentials is in progress
             if (manualLoginRef.current) return;
 
             if (!fbUser) {
@@ -160,6 +162,7 @@ export function AppProvider({ children }) {
                 else if (profile.role === 'parent') setActivePage('parent');
                 else setActivePage('dashboard');
               } else {
+                // User authenticated in Firebase Auth but profile doc not created yet
                 setCurrentUser(null);
               }
             } catch (err) {
@@ -173,6 +176,7 @@ export function AppProvider({ children }) {
             }
           });
         } else {
+          // Demo mode loads immediately from localStorage
           const { schools: scList, users: uList } = await fetchAllSchoolsAndUsers('demo');
           if (mounted) {
             setSchools(scList || []);
@@ -284,6 +288,7 @@ export function AppProvider({ children }) {
         setLoading(false);
       }
     }
+    // Demo credential lookup fallback
     const { users: uList, schools: scList } = await fetchAllSchoolsAndUsers('demo');
     const found = uList.find((u) => u.loginId.toLowerCase() === loginId.trim().toLowerCase());
     if (!found) throw new Error('Demo ID မှားနေပါသည် (owner / operator / teacher1 / parent1 / founder)');
@@ -299,6 +304,7 @@ export function AppProvider({ children }) {
 
   const logout = async () => {
     try {
+      await signOutGoogleNative();
       if (auth?.currentUser) {
         await signOut(auth);
       }
