@@ -350,7 +350,48 @@ export default function FounderPanel() {
                 <span className="font-extrabold text-indigo-700">{enabledCount} / {FEATURE_CATALOG.length} Modules ON</span>
               </div>
 
-              <div className="flex flex-wrap gap-2">
+                        <div className="pt-3 border-t border-slate-200 space-y-2.5">
+            <p className="text-xs font-extrabold text-indigo-800">
+              👤 ချိတ်ဆက်မည့် ကျောင်းပိုင်ရှင် (Owner) အကောင့် (4-Method Login)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                placeholder="Owner အမည် (ဥပမာ- ဦးကျော်)"
+                value={form.ownerFullName || ''}
+                onChange={(e) => setForm({ ...form, ownerFullName: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
+              />
+              <input
+                type="email"
+                placeholder="Owner Gmail (Google Sign-In)"
+                value={form.ownerGmail || ''}
+                onChange={(e) => setForm({ ...form, ownerGmail: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
+              />
+              <input
+                type="tel"
+                placeholder="Owner ဖုန်းနံပါတ် (09xxxxxxxxx)"
+                value={form.ownerPhone || ''}
+                onChange={(e) => setForm({ ...form, ownerPhone: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
+              />
+              <input
+                placeholder="Owner Login Code (ဥပမာ- owner)"
+                value={form.ownerLoginCode || 'owner'}
+                onChange={(e) => setForm({ ...form, ownerLoginCode: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono"
+              />
+            </div>
+            <input
+              type="password"
+              placeholder="Owner Password (အနည်းဆုံး ၆ လုံး — 4 မျိုးလုံးဖြင့် ဝင်နိုင်)"
+              value={form.ownerPassword || ''}
+              onChange={(e) => setForm({ ...form, ownerPassword: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
+            />
+          </div>
+
+<div className="flex flex-wrap gap-2">
                 <button
                   onClick={() => setFeatureSchool(sc)}
                   className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5"

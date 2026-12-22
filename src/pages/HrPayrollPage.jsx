@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { formatMoney, copyToClipboard, compressImageToDataUrl } from '../utils/guardrails';
 import {
   upsertStaff,
+  createLinkedUserAccount,
   createLeaveRequest,
   reviewLeaveRequest,
   createPayrollPayout,
@@ -30,6 +31,12 @@ export default function HrPayrollPage() {
   const payrolls = byCampus(workspace.payrolls);
 
   const [staffForm, setStaffForm] = useState({
+    role: 'teacher',
+    gmail: '',
+    phone: '',
+    loginCode: '',
+    password: '',
+    createLoginAcc: true,
     fullName: '',
     position: 'Homeroom Teacher',
     campusId: activeSchool?.campuses?.[0]?.id || 'campus_ygn',
@@ -64,6 +71,24 @@ export default function HrPayrollPage() {
       photoBlobId = await saveMediaBlob(activeSchoolId, photoPreview, mode);
     }
     await upsertStaff(activeSchoolId, { ...staffForm, photoBlobId }, currentUser, mode);
+    if (staffForm.createLoginAcc && (staffForm.gmail || staffForm.phone || staffForm.loginCode) && (staffForm.password || '').trim().length >= 6) {
+      try {
+        await createLinkedUserAccount({
+          schoolId: activeSchoolId,
+          schoolCode: activeSchool?.schoolCode || 'INTL01',
+          loginId: staffForm.loginCode || staffForm.phone || staffForm.gmail,
+          password: staffForm.password.trim(),
+          fullName: staffForm.fullName,
+          role: staffForm.role || 'teacher',
+          phone: staffForm.phone || '',
+          gmail: staffForm.gmail || '',
+          campusId: 'all',
+          mode
+        });
+      } catch (err) {
+        showToast(err?.message || 'ဝန်ထမ်း Login အကောင့် ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
+      }
+    }
     await refreshData();
     setShowAddStaff(false);
     setPhotoPreview(null);
@@ -321,9 +346,65 @@ export default function HrPayrollPage() {
             <input type="number" required placeholder="လစာ (MMK)" value={staffForm.baseSalaryMMK} onChange={(e) => setStaffForm({ ...staffForm, baseSalaryMMK: e.target.value })} className="px-3 py-2 rounded-xl border text-sm font-bold" />
             <input placeholder="KPay/Bank နံပါတ်" value={staffForm.paymentAccountNumber} onChange={(e) => setStaffForm({ ...staffForm, paymentAccountNumber: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowAddStaff(false)} className="px-4 py-2 rounded-xl border text-xs font-bold">Cancel</button>
-            <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">Save Staff</button>
+          <div className="pt-3 border-t border-slate-200 space-y-2.5">
+            <label className="flex items-center gap-2 text-xs font-extrabold text-indigo-800">
+              <input
+                type="checkbox"
+                checked={staffForm.createLoginAcc !== false}
+                onChange={(e) => setStaffForm({ ...staffForm, createLoginAcc: e.target.checked })}
+              />
+              🔐 ဝန်ထမ်း Login အကောင့် တစ်ပါတည်း ဖွင့်ပေးမည် (4-Method Login)
+            </label>
+            <select
+              value={staffForm.role || 'teacher'}
+              onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+            >
+              <option value="teacher">Teacher (ဆရာ/ဆရာမ)</option>
+              <option value="operator">App Operator / Admin (ကျောင်းစီမံသူ)</option>
+              <option value="accountant">Accountant (စာရင်းကိုင်)</option>
+              <option value="receptionist">Receptionist (ဧည့်ကြို/ရုံးအုပ်)</option>
+              <option value="driver">Ferry Driver (ကျောင်းကားမောင်း)</option>
+              <option value="security">Security Guard (လုံခြုံရေး)</option>
+              <option value="cleaner">Cleaner / Housekeeping (သန့်ရှင်းရေးဝန်ထမ်း)</option>
+              <option value="nurse">School Nurse (ကျောင်းသူနာပြု)</option>
+              <option value="staff_other">Other Staff (အခြားဝန်ထမ်း)</option>
+            </select>
+            {staffForm.createLoginAcc !== false && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="email"
+                  placeholder="Gmail (Google Sign-In)"
+                  value={staffForm.gmail || ''}
+                  onChange={(e) => setStaffForm({ ...staffForm, gmail: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                />
+                <input
+                  type="tel"
+                  placeholder="ဖုန်းနံပါတ် (09xxxxxxxxx)"
+                  value={staffForm.phone || ''}
+                  onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                />
+                <input
+                  placeholder="Login Code (ဥပမာ- teacher1)"
+                  value={staffForm.loginCode || ''}
+                  onChange={(e) => setStaffForm({ ...staffForm, loginCode: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                />
+                <input
+                  type="password"
+                  placeholder="Password (အနည်းဆုံး ၆ လုံး)"
+                  value={staffForm.password || ''}
+                  onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                />
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setShowAddStaff(false)} className="px-4 py-2 rounded-xl border text-xs font-bold text-slate-600">Cancel</button>
+            <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">Save Staff + Login Account</button>
           </div>
         </form>
       </Modal>
