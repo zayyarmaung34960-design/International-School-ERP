@@ -25,13 +25,21 @@ import {
   Award,
   ShieldAlert,
   Lock,
-  Globe2
+  Globe2,
+  KeyRound,
+  Wifi,
+  WifiOff
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isFeatureActive } from '../config/features';
 import { getSubscriptionStatus } from '../utils/guardrails';
-import { fetchGlobalAnnouncement } from '../services/erpService';
+import {
+  fetchGlobalAnnouncement,
+  changeOwnPasswordLive,
+  requestBrowserNotificationPermission
+} from '../services/erpService';
 import Avatar from './Avatar';
+import Modal from './Modal';
 
 export default function Layout({ children }) {
   const {
@@ -40,7 +48,6 @@ export default function Layout({ children }) {
     toggleLang,
     t,
     currentUser,
-    schools,
     activeSchool,
     activeSchoolId,
     activeCampusId,
@@ -49,32 +56,101 @@ export default function Layout({ children }) {
     activePage,
     setActivePage,
     logout,
-    switchSchool,
-    loginDemoRole
+    loginDemoRole,
+    showToast
   } = useApp();
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showNotifs, setShowNotifs] = useState(false);
+  const [showPwModal, setShowPwModal] = useState(false);
+  const [newOwnPw, setNewOwnPw] = useState('');
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [globalAnnouncement, setGlobalAnnouncement] = useState(null);
 
   const role = currentUser?.role || 'owner';
+  const isFounder = role === 'founder';
   const subStatus = getSubscriptionStatus(activeSchool);
-  const [globalAnnouncement, setGlobalAnnouncement] = useState(null);
 
   useEffect(() => {
     fetchGlobalAnnouncement(mode).then((d) => setGlobalAnnouncement(d));
   }, [mode, activeSchoolId]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
   const unreadNotifs = (workspace.notifications || []).filter(
-    (n) => !n.read && (!n.targetRoles || n.targetRoles.includes(role))
+    (n) => !n.read && (!n.targetRoles || n.targetRoles.includes(role) || n.targetRoles.includes('all'))
   );
   const pendingPaymentsCount = (workspace.payments || []).filter(
     (p) => p.status === 'pending_verification' && (activeCampusId === 'all' || p.campusId === activeCampusId)
   ).length;
 
+  // STRICT ROLE-BASED NAVIGATION MATRIX
   const navItems = [];
-  if (role === 'founder') {
+  if (isFounder) {
+    // App Founder is strictly a SaaS Vendor — ONLY sees Founder Panel (NO school menus, NO User Guide Book)
     navItems.push({ id: 'founder', label: t('founderPanel'), icon: Shield });
-  }
-  if (role !== 'parent') {
+  } else if (role === 'parent') {
+    navItems.push({ id: 'parent', label: t('parentPortal'), icon: Home });
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+  } else if (role === 'student') {
+    navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
+    if (isFeatureActive(activeSchool, 'timetable_homework')) {
+      navItems.push({ id: 'timetable', label: t('timetable'), icon: CalendarDays });
+    }
+    if (isFeatureActive(activeSchool, 'multi_curriculum_grading')) {
+      navItems.push({ id: 'grading', label: t('grading'), icon: Award });
+    }
+    if (isFeatureActive(activeSchool, 'library_lending')) {
+      navItems.push({ id: 'library', label: t('library'), icon: BookMarked });
+    }
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+  } else if (role === 'driver') {
+    navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
+    if (isFeatureActive(activeSchool, 'bus_ferry_tracker')) navItems.push({ id: 'bus_ferry', label: t('busFerry'), icon: Bus });
+    if (isFeatureActive(activeSchool, 'hr_payroll')) navItems.push({ id: 'hr', label: 'ခွင့် & လစာ', icon: Users });
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+  } else if (role === 'security') {
+    navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
+    if (isFeatureActive(activeSchool, 'guardian_gate_pass')) navItems.push({ id: 'gate_pass', label: t('gatePass'), icon: ShieldCheck });
+    if (isFeatureActive(activeSchool, 'expat_visa_eca_alumni')) navItems.push({ id: 'expat_eca', label: 'Visitor Log', icon: Globe2 });
+    if (isFeatureActive(activeSchool, 'hr_payroll')) navItems.push({ id: 'hr', label: 'ခွင့် & လစာ', icon: Users });
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+  } else if (['cleaner', 'staff_other'].includes(role)) {
+    navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
+    if (isFeatureActive(activeSchool, 'hr_payroll')) navItems.push({ id: 'hr', label: 'ခွင့် & လစာ', icon: Users });
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+  } else if (role === 'nurse') {
+    navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
+    if (isFeatureActive(activeSchool, 'sis_students')) navItems.push({ id: 'students', label: 'ကျောင်းသား & Allergy', icon: GraduationCap });
+    if (isFeatureActive(activeSchool, 'canteen_wallet')) navItems.push({ id: 'canteen', label: t('canteen'), icon: Utensils });
+    if (isFeatureActive(activeSchool, 'hr_payroll')) navItems.push({ id: 'hr', label: 'ခွင့် & လစာ', icon: Users });
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+  } else if (role === 'accountant') {
+    navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
+    if (isFeatureActive(activeSchool, 'two_way_payments')) {
+      navItems.push({ id: 'billing', label: t('billing'), icon: CreditCard, badge: pendingPaymentsCount > 0 ? pendingPaymentsCount : null });
+    }
+    if (isFeatureActive(activeSchool, 'hr_payroll')) navItems.push({ id: 'hr', label: t('hrPayroll'), icon: Users });
+    if (isFeatureActive(activeSchool, 'master_ledger')) navItems.push({ id: 'ledger', label: t('ledger'), icon: BookOpen });
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+  } else if (role === 'receptionist') {
+    navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
+    if (isFeatureActive(activeSchool, 'sis_students')) navItems.push({ id: 'students', label: t('students'), icon: GraduationCap });
+    if (isFeatureActive(activeSchool, 'attendance_dropoff')) navItems.push({ id: 'attendance', label: t('attendance'), icon: UserCheck });
+    if (isFeatureActive(activeSchool, 'guardian_gate_pass')) navItems.push({ id: 'gate_pass', label: t('gatePass'), icon: ShieldCheck });
+    if (isFeatureActive(activeSchool, 'hr_payroll')) navItems.push({ id: 'hr', label: 'ခွင့် & လစာ', icon: Users });
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+  } else {
+    // owner, operator, teacher
     navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
     if (isFeatureActive(activeSchool, 'sis_students')) {
       navItems.push({ id: 'students', label: t('students'), icon: GraduationCap });
@@ -93,7 +169,7 @@ export default function Layout({ children }) {
     if (isFeatureActive(activeSchool, 'hr_payroll')) {
       navItems.push({ id: 'hr', label: t('hrPayroll'), icon: Users });
     }
-    if (isFeatureActive(activeSchool, 'uniform_pos') && ['founder', 'owner', 'operator'].includes(role)) {
+    if (isFeatureActive(activeSchool, 'uniform_pos') && ['owner', 'operator'].includes(role)) {
       navItems.push({ id: 'uniform_pos', label: t('uniformPos'), icon: ShoppingBag });
     }
     if (isFeatureActive(activeSchool, 'bus_ferry_tracker')) {
@@ -102,7 +178,7 @@ export default function Layout({ children }) {
     if (isFeatureActive(activeSchool, 'guardian_gate_pass')) {
       navItems.push({ id: 'gate_pass', label: t('gatePass'), icon: ShieldCheck });
     }
-    if (isFeatureActive(activeSchool, 'canteen_wallet') && ['founder', 'owner', 'operator'].includes(role)) {
+    if (isFeatureActive(activeSchool, 'canteen_wallet') && ['owner', 'operator'].includes(role)) {
       navItems.push({ id: 'canteen', label: t('canteen'), icon: Utensils });
     }
     if (isFeatureActive(activeSchool, 'library_lending')) {
@@ -114,24 +190,23 @@ export default function Layout({ children }) {
     if (isFeatureActive(activeSchool, 'multi_curriculum_grading')) {
       navItems.push({ id: 'grading', label: t('grading'), icon: Award });
     }
-    if (isFeatureActive(activeSchool, 'maker_checker_dunning') && ['founder', 'owner', 'operator'].includes(role)) {
+    if (isFeatureActive(activeSchool, 'maker_checker_dunning') && ['owner', 'operator'].includes(role)) {
       const pendingMc = (workspace.makerCheckerRequests || []).filter((r) => r.status === 'pending_checker').length;
       navItems.push({ id: 'maker_checker', label: t('makerChecker'), icon: ShieldAlert, badge: pendingMc > 0 ? pendingMc : null });
     }
-    if (isFeatureActive(activeSchool, 'safeguarding_sen_vault')) {
+    if (isFeatureActive(activeSchool, 'safeguarding_sen_vault') && role === 'owner') {
       navItems.push({ id: 'safeguarding', label: t('safeguarding'), icon: Lock });
     }
-    if (isFeatureActive(activeSchool, 'expat_visa_eca_alumni') && ['founder', 'owner', 'operator'].includes(role)) {
+    if (isFeatureActive(activeSchool, 'expat_visa_eca_alumni') && ['owner', 'operator'].includes(role)) {
       navItems.push({ id: 'expat_eca', label: t('expatEcaVisitor'), icon: Globe2 });
     }
-    if (isFeatureActive(activeSchool, 'master_ledger') && ['founder', 'owner', 'operator'].includes(role)) {
+    if (isFeatureActive(activeSchool, 'master_ledger') && ['owner', 'operator'].includes(role)) {
       navItems.push({ id: 'ledger', label: t('ledger'), icon: BookOpen });
     }
-    if (['founder', 'owner', 'operator'].includes(role)) {
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+    if (['owner', 'operator'].includes(role)) {
       navItems.push({ id: 'settings', label: t('settings'), icon: Settings });
     }
-  } else {
-    navItems.push({ id: 'parent', label: t('parentPortal'), icon: Home });
   }
 
   const handleNav = (id) => {
@@ -139,10 +214,22 @@ export default function Layout({ children }) {
     setMobileOpen(false);
   };
 
+  const handleSaveOwnPassword = async (e) => {
+    e.preventDefault();
+    try {
+      await changeOwnPasswordLive(newOwnPw);
+      setNewOwnPw('');
+      setShowPwModal(false);
+      showToast('Password အသစ်ကို အောင်မြင်စွာ ပြောင်းလဲပြီးပါပြီ (Login နည်းလမ်းအားလုံးတွင် အသုံးဝင်ပါသည်)');
+    } catch (err) {
+      showToast(err?.message || 'Password ပြောင်းမရပါ — အကောင့်ပြန်ထွက်ပြီး ဝင်၍ ထပ်စမ်းပါ', 'error');
+    }
+  };
+
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-68 w-[270px] bg-slate-950 text-slate-100 shrink-0 border-r border-slate-800">
+      <aside className="hidden lg:flex lg:flex-col w-[270px] bg-slate-950 text-slate-100 shrink-0 border-r border-slate-800">
         <div className="p-5 border-b border-slate-800/80">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-amber-400 flex items-center justify-center shadow-lg">
@@ -150,24 +237,11 @@ export default function Layout({ children }) {
             </div>
             <div className="min-w-0">
               <h1 className="font-extrabold text-sm tracking-tight text-white truncate">International School ERP</h1>
-              <p className="text-[11px] text-indigo-300 truncate">{activeSchool?.name || 'Multi-Campus Platform'}</p>
+              <p className="text-[11px] text-indigo-300 truncate">
+                {isFounder ? 'SaaS Vendor Console' : (activeSchool?.name || 'School Workspace')}
+              </p>
             </div>
           </div>
-
-          {role === 'founder' && schools.length > 0 && (
-            <div className="mt-3">
-              <label className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Inspect School</label>
-              <select
-                value={activeSchoolId || ''}
-                onChange={(e) => switchSchool(e.target.value)}
-                className="mt-1 w-full bg-slate-900 border border-slate-700 text-xs text-white rounded-lg px-2.5 py-2 outline-none"
-              >
-                {schools.filter((s) => s.status !== 'deleted').map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.schoolCode})</option>
-                ))}
-              </select>
-            </div>
-          )}
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
@@ -198,7 +272,6 @@ export default function Layout({ children }) {
           })}
         </nav>
 
-        {/* Quick Demo Role Switcher (Only visible in Demo Mode for instant previewing) */}
         {mode === 'demo' && (
           <div className="p-3 mx-3 mb-2 rounded-xl bg-slate-900 border border-slate-800">
             <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1 mb-2">
@@ -220,20 +293,28 @@ export default function Layout({ children }) {
           </div>
         )}
 
-        <div className="p-4 border-t border-slate-800 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Avatar name={currentUser?.fullName} blobId={currentUser?.photoBlobId} size="sm" />
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-white truncate">{currentUser?.fullName}</p>
-              <p className="text-[10px] text-indigo-300 uppercase font-bold">{role}</p>
+        <div className="p-4 border-t border-slate-800 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Avatar name={currentUser?.fullName} blobId={currentUser?.photoBlobId} size="sm" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white truncate">{currentUser?.fullName}</p>
+                <p className="text-[10px] text-indigo-300 uppercase font-bold">{role}</p>
+              </div>
             </div>
+            <button
+              onClick={logout}
+              title={t('logout')}
+              className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-900 transition"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
           <button
-            onClick={logout}
-            title={t('logout')}
-            className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-900 transition"
+            onClick={() => setShowPwModal(true)}
+            className="w-full py-1.5 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-indigo-200 flex items-center justify-center gap-1.5"
           >
-            <LogOut className="w-4 h-4" />
+            <KeyRound className="w-3.5 h-3.5" /> Password ပြောင်းရန်
           </button>
         </div>
       </aside>
@@ -273,29 +354,19 @@ export default function Layout({ children }) {
                 );
               })}
             </nav>
-            {mode === 'demo' && (
-              <div className="p-3 border-t border-slate-800">
-                <p className="text-[10px] font-bold text-amber-400 mb-2">DEMO ROLE SWITCH</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {['founder', 'owner', 'operator', 'teacher', 'parent'].map((r) => (
-                    <button
-                      key={r}
-                      onClick={() => { loginDemoRole(r); setMobileOpen(false); }}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold capitalize ${
-                        role === r ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'
-                      }`}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="p-4 border-t border-slate-800 flex items-center justify-between">
-              <span className="text-xs font-semibold truncate">{currentUser?.fullName}</span>
-              <button onClick={logout} className="text-rose-400 text-xs font-bold flex items-center gap-1">
-                <LogOut className="w-4 h-4" /> {t('logout')}
+            <div className="p-4 border-t border-slate-800 space-y-2">
+              <button
+                onClick={() => { setMobileOpen(false); setShowPwModal(true); }}
+                className="w-full py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-indigo-200 flex items-center justify-center gap-1.5"
+              >
+                <KeyRound className="w-3.5 h-3.5" /> Password ပြောင်းရန်
               </button>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold truncate">{currentUser?.fullName}</span>
+                <button onClick={logout} className="text-rose-400 text-xs font-bold flex items-center gap-1">
+                  <LogOut className="w-4 h-4" /> {t('logout')}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -303,7 +374,6 @@ export default function Layout({ children }) {
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar */}
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 lg:px-6 py-3 safe-pt">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -316,7 +386,7 @@ export default function Layout({ children }) {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h2 className="font-extrabold text-sm sm:text-base text-slate-900 truncate">
-                    {activeSchool?.name || 'International School ERP'}
+                    {isFounder ? 'App Founder — Vendor Console' : (activeSchool?.name || 'International School ERP')}
                   </h2>
                   <span
                     className={`hidden sm:inline-flex px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
@@ -327,16 +397,26 @@ export default function Layout({ children }) {
                   >
                     {mode === 'live' ? t('liveBadge') : t('demoBadge')}
                   </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      isOnline ? 'bg-sky-50 text-sky-700' : 'bg-rose-100 text-rose-700'
+                    }`}
+                  >
+                    {isOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+                    {isOnline ? 'Online' : 'Offline Draft'}
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-500 truncate">
-                  AY {activeSchool?.config?.academicYear || '2026-2027'} • Role: <span className="uppercase font-bold text-indigo-700">{role}</span>
+                  {isFounder
+                    ? 'Role: FOUNDER (Subscription & Owner Management Only)'
+                    : `AY ${activeSchool?.config?.academicYear || '2026-2027'} • Role: `}
+                  {!isFounder && <span className="uppercase font-bold text-indigo-700">{role}</span>}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {/* Multi-Campus Selector */}
-              {isFeatureActive(activeSchool, 'multi_campus') && activeSchool?.campuses?.length > 0 && role !== 'parent' && (
+              {!isFounder && isFeatureActive(activeSchool, 'multi_campus') && activeSchool?.campuses?.length > 0 && role !== 'parent' && (
                 <div className="hidden sm:flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1.5">
                   <Building2 className="w-4 h-4 text-indigo-600" />
                   <select
@@ -344,9 +424,7 @@ export default function Layout({ children }) {
                     onChange={(e) => setActiveCampusId(e.target.value)}
                     className="bg-transparent text-xs font-bold text-slate-800 outline-none"
                   >
-                    {['founder', 'owner'].includes(role) && (
-                      <option value="all">{t('allCampuses')}</option>
-                    )}
+                    {role === 'owner' && <option value="all">{t('allCampuses')}</option>}
                     {activeSchool.campuses.map((c) => (
                       <option key={c.id} value={c.id}>{c.name}</option>
                     ))}
@@ -354,7 +432,6 @@ export default function Layout({ children }) {
                 </div>
               )}
 
-              {/* Dual Language Switcher (MY <-> EN) */}
               <button
                 onClick={toggleLang}
                 className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1.5"
@@ -363,65 +440,97 @@ export default function Layout({ children }) {
                 <span>{lang === 'my' ? 'မြန်မာ' : 'EN'}</span>
               </button>
 
-              {/* Notification Bell */}
-              <div className="relative">
-                <button
-                  onClick={() => setShowNotifs(!showNotifs)}
-                  className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 relative"
-                >
-                  <Bell className="w-4 h-4 text-slate-700" />
-                  {unreadNotifs.length > 0 && (
-                    <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
-                      {unreadNotifs.length}
-                    </span>
+              {!isFounder && (
+                <div className="relative">
+                  <button
+                    onClick={() => {
+                      setShowNotifs(!showNotifs);
+                      requestBrowserNotificationPermission();
+                    }}
+                    className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 relative"
+                  >
+                    <Bell className="w-4 h-4 text-slate-700" />
+                    {unreadNotifs.length > 0 && (
+                      <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                        {unreadNotifs.length}
+                      </span>
+                    )}
+                  </button>
+                  {showNotifs && (
+                    <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 z-50">
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                        <span className="text-xs font-extrabold text-slate-900">Notifications ({unreadNotifs.length})</span>
+                        <button onClick={() => setShowNotifs(false)} className="text-xs text-indigo-600 font-bold">Close</button>
+                      </div>
+                      <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 mt-1">
+                        {unreadNotifs.length === 0 ? (
+                          <p className="text-xs text-slate-500 py-6 text-center">အသိပေးချက်အသစ် မရှိသေးပါ</p>
+                        ) : (
+                          unreadNotifs.map((n) => (
+                            <div key={n.id} className="py-2.5">
+                              <p className="text-xs font-bold text-slate-900">{n.title}</p>
+                              <p className="text-[11px] text-slate-600 mt-0.5">{n.body}</p>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
                   )}
-                </button>
-                {showNotifs && (
-                  <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 z-50">
-                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                      <span className="text-xs font-extrabold text-slate-900">Notifications ({unreadNotifs.length})</span>
-                      <button onClick={() => setShowNotifs(false)} className="text-xs text-indigo-600 font-bold">Close</button>
-                    </div>
-                    <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 mt-1">
-                      {unreadNotifs.length === 0 ? (
-                        <p className="text-xs text-slate-500 py-6 text-center">အသိပေးချက်အသစ် မရှိသေးပါ</p>
-                      ) : (
-                        unreadNotifs.map((n) => (
-                          <div key={n.id} className="py-2.5">
-                            <p className="text-xs font-bold text-slate-900">{n.title}</p>
-                            <p className="text-[11px] text-slate-600 mt-0.5">{n.body}</p>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </div>
         </header>
 
-        {/* Page Content */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto pb-20 lg:pb-8">
-          {/* Global Announcement & Subscription Status Banners (Part 3) */}
-        {globalAnnouncement?.active && globalAnnouncement?.message && (
-          <div className="mb-3 px-4 py-2.5 rounded-xl bg-indigo-900 text-white text-xs font-bold flex items-center justify-between gap-2 shadow-sm">
-            <span>📢 {globalAnnouncement.message}</span>
-          </div>
-        )}
-        {activeSchool && role !== 'founder' && subStatus.state === 'expiring_soon' && (
-          <div className="mb-3 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
-            ⚠️ ကျောင်းသုံးစွဲခွင့် သက်တမ်းကုန်ဆုံးရန် <b>{subStatus.daysLeft} ရက်</b> သာ လိုပါတော့သည်။ သက်တမ်းတိုးရန် App Founder ကို ဆက်သွယ်ပါ။
-          </div>
-        )}
-        {activeSchool && role !== 'founder' && subStatus.readOnly && (
-          <div className="mb-3 px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-extrabold">
-            🔒 ကျောင်းသက်တမ်းကုန်ဆုံးနေပါသည် (သို့မဟုတ် ရပ်ဆိုင်းထားသည်) — ဒေတာများကို မဖျက်ဘဲ Read-Only Mode (ကြည့်ခွင့်သာ) အဖြစ် ယာယီပိတ်ထားပါသည်။
-          </div>
-        )}
-        {children}
+          {globalAnnouncement?.active && globalAnnouncement?.message && (
+            <div className="mb-3 px-4 py-2.5 rounded-xl bg-indigo-900 text-white text-xs font-bold flex items-center justify-between gap-2 shadow-sm">
+              <span>📢 {globalAnnouncement.message}</span>
+            </div>
+          )}
+          {!isFounder && activeSchool && subStatus.state === 'expiring_soon' && (
+            <div className="mb-3 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
+              ⚠️ ကျောင်းသုံးစွဲခွင့် သက်တမ်းကုန်ဆုံးရန် <b>{subStatus.daysLeft} ရက်</b> သာ လိုပါတော့သည်။ သက်တမ်းတိုးရန် App Founder ကို ဆက်သွယ်ပါ။
+            </div>
+          )}
+          {!isFounder && activeSchool && subStatus.readOnly && (
+            <div className="mb-3 px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-extrabold">
+              🔒 ကျောင်းသက်တမ်းကုန်ဆုံးနေပါသည် (သို့မဟုတ် ရပ်ဆိုင်းထားသည်) — ဒေတာများကို မဖျက်ဘဲ Read-Only Mode (ကြည့်ခွင့်သာ) အဖြစ် ယာယီပိတ်ထားပါသည်။
+            </div>
+          )}
+          {children}
         </main>
       </div>
+
+      {/* Universal Self-Service Change Password Modal (Available to ALL Roles) */}
+      <Modal
+        open={showPwModal}
+        onClose={() => { setShowPwModal(false); setNewOwnPw(''); }}
+        title="🔑 မိမိအကောင့် Password ပြောင်းလဲရန်"
+      >
+        <form onSubmit={handleSaveOwnPassword} className="space-y-3">
+          <p className="text-xs text-slate-600">
+            အကောင့်: <b>{currentUser?.fullName}</b> ({role}) — Password ပြောင်းလိုက်ပါက Gmail၊ ဖုန်းနံပါတ် နှင့် Code Login အားလုံးတွင် အသစ်ဖြင့် ဝင်ရောက်ရပါမည်။
+          </p>
+          <input
+            required
+            minLength={6}
+            type="password"
+            placeholder="Password အသစ် (အနည်းဆုံး ၆ လုံး)"
+            value={newOwnPw}
+            onChange={(e) => setNewOwnPw(e.target.value)}
+            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+          />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setShowPwModal(false)} className="px-4 py-2 rounded-xl border text-xs font-bold">
+              Cancel
+            </button>
+            <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-extrabold">
+              Password ပြောင်းမည်
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
