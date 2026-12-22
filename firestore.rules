@@ -1,0 +1,88 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function isFounder() {
+      return isSignedIn() && userDoc().role == 'founder';
+    }
+    function belongsToSchool(schoolId) {
+      return isSignedIn() && (userDoc().role == 'founder' || userDoc().schoolId == schoolId);
+    }
+    function isSchoolAdmin(schoolId) {
+      return isSignedIn() && (
+        userDoc().role == 'founder' ||
+        (userDoc().schoolId == schoolId && userDoc().role in ['owner', 'operator'])
+      );
+    }
+
+    // Unified user profiles (supports Google + ID/Password linkage & remote sessionVersion kill)
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isFounder() || resource.data.schoolId == userDoc().schoolId);
+      allow create: if isSignedIn() && (isFounder() || isSchoolAdmin(request.resource.data.schoolId) || request.auth.uid == uid);
+      allow update: if isSignedIn() && (request.auth.uid == uid || isFounder() || isSchoolAdmin(resource.data.schoolId));
+      allow delete: if isFounder();
+    }
+
+    // Schools & subcollections
+    match /schools/{schoolId} {
+      allow read: if belongsToSchool(schoolId);
+      allow create, delete: if isFounder();
+      allow update: if isFounder() || isSchoolAdmin(schoolId);
+
+
+      // Confidential Child Safeguarding Vault (STRICTLY Founder & Owner ONLY — blocked for Operator/Teacher/Parent)
+      match /safeguarding_cases/{caseId} {
+        allow read, create, update: if isSignedIn() && (
+          userDoc().role == 'founder' ||
+          (userDoc().schoolId == schoolId && userDoc().role == 'owner')
+        );
+        allow delete: if false;
+      }
+
+      // Append-only immutable audit logs (NEVER update or delete)
+      match /audit_logs/{logId} {
+        allow read: if isSchoolAdmin(schoolId);
+        allow create: if belongsToSchool(schoolId);
+        allow update, delete: if false;
+      }
+
+      // Append-only financial ledger (NEVER delete; corrections via reversal entry)
+      match /ledger/{entryId} {
+        allow read: if isSchoolAdmin(schoolId);
+        allow create: if isSchoolAdmin(schoolId);
+        allow update, delete: if false;
+      }
+
+      // Separate media_blobs collection for compressed photos & payment receipts
+      match /media_blobs/{blobId} {
+        allow read: if belongsToSchool(schoolId);
+        allow create: if belongsToSchool(schoolId);
+        allow update, delete: if isSchoolAdmin(schoolId);
+      }
+
+      // Daily anti-duplicate cron lock documents
+      match /cron_locks/{lockId} {
+        allow read, create: if isSchoolAdmin(schoolId);
+        allow update, delete: if false;
+      }
+
+      // Monthly stats aggregate cache (1 read per KPI dashboard load)
+      match /monthly_stats/{statId} {
+        allow read: if belongsToSchool(schoolId);
+        allow write: if isSchoolAdmin(schoolId);
+      }
+
+      // Core operational collections (students, attendance, invoices, payments, staff, leaves, payroll, notifications)
+      match /{subCol}/{docId} {
+        allow read: if belongsToSchool(schoolId);
+        allow create, update: if belongsToSchool(schoolId);
+        allow delete: if isFounder(); // Guardrail #11: Enforce Soft Delete (isArchived: true)
+      }
+    }
+  }
+}
