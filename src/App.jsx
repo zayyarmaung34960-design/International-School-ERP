@@ -1,0 +1,84 @@
+import React from 'react';
+import { AppProvider, useApp } from './context/AppContext';
+import Layout from './components/Layout';
+import LoginPage from './pages/LoginPage';
+import FounderPanel from './pages/FounderPanel';
+import DashboardPage from './pages/DashboardPage';
+import StudentsPage from './pages/StudentsPage';
+import AttendancePage from './pages/AttendancePage';
+import BillingPaymentsPage from './pages/BillingPaymentsPage';
+import HrPayrollPage from './pages/HrPayrollPage';
+import LedgerReportsPage from './pages/LedgerReportsPage';
+import ParentPortalPage from './pages/ParentPortalPage';
+import SettingsPage from './pages/SettingsPage';
+import UniformPosPage from './pages/UniformPosPage';
+import BusFerryPage from './pages/BusFerryPage';
+import GatePassPage from './pages/GatePassPage';
+import CanteenWalletPage from './pages/CanteenWalletPage';
+import LibraryPage from './pages/LibraryPage';
+import TimetableHomeworkPage from './pages/TimetableHomeworkPage';
+import GradingReportPage from './pages/GradingReportPage';
+import MakerCheckerDunningPage from './pages/MakerCheckerDunningPage';
+import SafeguardingSenPage from './pages/SafeguardingSenPage';
+import ExpatEcaVisitorAlumniPage from './pages/ExpatEcaVisitorAlumniPage';
+
+function MainRouter() {
+  const { currentUser, activePage, loading, toast } = useApp();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center gap-3">
+        <div className="w-10 h-10 border-4 border-amber-400 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-bold tracking-wide">Loading International School ERP...</p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {!currentUser ? (
+        <LoginPage />
+      ) : (
+        <Layout>
+          {activePage === 'founder' && <FounderPanel />}
+          {activePage === 'dashboard' && <DashboardPage />}
+          {activePage === 'students' && <StudentsPage />}
+          {activePage === 'attendance' && <AttendancePage />}
+          {activePage === 'billing' && <BillingPaymentsPage />}
+          {activePage === 'hr' && <HrPayrollPage />}
+          {activePage === 'uniform_pos' && <UniformPosPage />}
+          {activePage === 'bus_ferry' && <BusFerryPage />}
+          {activePage === 'gate_pass' && <GatePassPage />}
+          {activePage === 'canteen' && <CanteenWalletPage />}
+          {activePage === 'library' && <LibraryPage />}
+          {activePage === 'timetable' && <TimetableHomeworkPage />}
+          {activePage === 'grading' && <GradingReportPage />}
+          {activePage === 'maker_checker' && <MakerCheckerDunningPage />}
+          {activePage === 'safeguarding' && <SafeguardingSenPage />}
+          {activePage === 'expat_eca' && <ExpatEcaVisitorAlumniPage />}
+          {activePage === 'ledger' && <LedgerReportsPage />}
+          {activePage === 'parent' && <ParentPortalPage />}
+          {activePage === 'settings' && <SettingsPage />}
+        </Layout>
+      )}
+
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-[100] px-4 py-3 rounded-2xl shadow-2xl text-xs font-bold text-white max-w-sm ${
+            toast.type === 'error' ? 'bg-rose-600' : 'bg-slate-900 border border-emerald-400/40'
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <AppProvider>
+      <MainRouter />
+    </AppProvider>
+  );
+}
