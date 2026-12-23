@@ -1,8 +1,9 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { collection, doc, getDoc, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '../firebase';
 import { TRANSLATIONS } from '../i18n/translations';
+import { getLocalDateStr } from '../utils/guardrails';
 import {
   fetchAllSchoolsAndUsers,
   fetchSchoolWorkspace,
@@ -225,11 +226,22 @@ export function AppProvider({ children }) {
       (snap) => {
         if (!snap.exists()) return;
         const latest = snap.data().sessionVersion || 1;
+        const nextData = { uid: currentUser.uid, ...snap.data() };
         if (latest > initialVersion) {
           signOut(auth);
           setCurrentUser(null);
+          setSchools([]);
+          setUsers([]);
+          setWorkspace(EMPTY_WORKSPACE);
           showToast('သင့်အကောင့်ကို Admin မှ Remote Logout လုပ်လိုက်ပါသည်။', 'error');
+          return;
         }
+        setCurrentUser((prev) => {
+          if (!prev) return nextData;
+          const prevSig = JSON.stringify([prev.role, prev.fullName, prev.customPermissions, prev.assignedGrades, prev.linkedStudentIds, prev.phone, prev.email]);
+          const nextSig = JSON.stringify([nextData.role, nextData.fullName, nextData.customPermissions, nextData.assignedGrades, nextData.linkedStudentIds, nextData.phone, nextData.email]);
+          return prevSig === nextSig ? prev : nextData;
+        });
       },
       () => {
         // Ignore transient listener permission errors silently
@@ -253,7 +265,7 @@ export function AppProvider({ children }) {
     if (mode !== 'live' || !isFirebaseConfigured() || !db || !currentUser?.uid || !currentUser?.schoolId) return;
     if (currentUser.role === 'founder') return;
     const scId = currentUser.schoolId;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getLocalDateStr();
 
     const unsubAtt = onSnapshot(
       query(collection(db, 'schools', scId, 'attendance'), where('date', '==', today)),
@@ -288,11 +300,9 @@ export function AppProvider({ children }) {
     notifInitRef.current = false;
     seenNotifIdsRef.current = new Set();
     const unsubNotif = onSnapshot(
-      query(collection(db, 'schools', scId, 'notifications'), limit(30)),
+      query(collection(db, 'schools', scId, 'notifications'), orderBy('createdAt', 'desc'), limit(40)),
       (snap) => {
-        const list = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() }))
-          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         if (!notifInitRef.current) {
           list.forEach((n) => seenNotifIdsRef.current.add(n.id));
           notifInitRef.current = true;
@@ -300,8 +310,10 @@ export function AppProvider({ children }) {
           list.forEach((n) => {
             if (!seenNotifIdsRef.current.has(n.id)) {
               seenNotifIdsRef.current.add(n.id);
+              const isSelf = Boolean(n.senderUid && n.senderUid === currentUser.uid);
               const targets = n.targetRoles || (n.targetRole ? [n.targetRole] : ['all']);
-              if (!n.read && (targets.includes('all') || targets.includes(currentUser.role))) {
+              const alreadyRead = n.read || (Array.isArray(n.readBy) && n.readBy.includes(currentUser.uid));
+              if (!isSelf && !alreadyRead && (targets.includes('all') || targets.includes(currentUser.role))) {
                 showStatusBarNotification({ title: n.title, body: n.body });
               }
             }
@@ -417,7 +429,14 @@ export function AppProvider({ children }) {
     } catch {
       // ignore signOut errors
     }
+    seenNotifIdsRef.current = new Set();
+    notifInitRef.current = false;
     setCurrentUser(null);
+    setSchools([]);
+    setUsers([]);
+    setActiveSchoolId(null);
+    setActiveCampusId('all');
+    setWorkspace(EMPTY_WORKSPACE);
     setActivePage('dashboard');
   };
 
