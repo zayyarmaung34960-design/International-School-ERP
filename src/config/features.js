@@ -6,6 +6,7 @@
  */
 
 import { DEFAULT_HARDWARE_CONFIG } from '../utils/hardwareConfig';
+import { DEFAULT_STUDENT_LEAVE_POLICY } from '../utils/studentLeaveUtils';
 
 export const FEATURE_CATALOG = [
   // ================= PHASE 1: CORE STABLE =================
@@ -96,6 +97,17 @@ export const FEATURE_CATALOG = [
     defaultFounder: true,
     defaultOwner: true,
     defaultOperatorAllowed: false
+  },
+  {
+    key: 'student_leave',
+    phase: 1,
+    category: 'Core',
+    labelEn: 'Student Leave Requests & Attendance Sync',
+    labelMy: 'ကျောင်းသား ခွင့်တိုင်စနစ် (မိဘ/ကျောင်းသား ↔ ဆရာ/ဖယ်ရီ)',
+    descMy: 'မိဘနှင့် ကျောင်းသားကိုယ်တိုင် ခွင့်တိုင်ခြင်း၊ မိဘသိရှိအတည်ပြုချက်၊ ဆေးလက်မှတ်ပူးတွဲနှင့် Attendance/Ferry Auto-Sync',
+    defaultFounder: true,
+    defaultOwner: true,
+    defaultOperatorAllowed: true
   },
   {
     key: 'parent_portal',
@@ -300,6 +312,7 @@ export const DEFAULT_SCHOOL_CONFIG = {
     { id: 'sub_ls', name: 'ဘဝတွက်တာကျွမ်းကျင်စရာ (Life Skills)', maxMarks: 100, passMarks: 40, group: 'Activity' }
   ],
   hardware: DEFAULT_HARDWARE_CONFIG,
+  studentLeavePolicy: DEFAULT_STUDENT_LEAVE_POLICY,
   rolePermissions: {},
   customRoles: [],
   customPermissionsCatalog: [],
@@ -394,7 +407,9 @@ export const PERMISSION_CATALOG = [
   { key: 'view_ledger', label: 'Master Ledger & အမြတ်စာရင်း ကြည့်ခွင့်', group: 'Finance' },
   { key: 'maker_checker', label: 'Maker-Checker & ကြွေးကျန် သတိပေး', group: 'Finance' },
   { key: 'hr_manage_staff', label: 'ဝန်ထမ်း/ဆရာ ထည့်သွင်း & လစာပေးခွင့်', group: 'HR' },
-  { key: 'leave_request', label: 'ခွင့်တင် & ကိုယ်ပိုင်လစာ ကြည့်ခွင့်', group: 'HR' },
+  { key: 'leave_request', label: 'ဝန်ထမ်း ခွင့်တင် & ကိုယ်ပိုင်လစာ ကြည့်ခွင့်', group: 'HR' },
+  { key: 'student_leave_request', label: 'ကျောင်းသား ခွင့်တိုင်ကြားခွင့်', group: 'Core' },
+  { key: 'student_leave_approve', label: 'ကျောင်းသား ခွင့်တိုင်စာ စိစစ်/အတည်ပြုခွင့်', group: 'Core' },
   { key: 'uniform_pos', label: 'ယူနီဖောင်း & စာအုပ် POS', group: 'Operations' },
   { key: 'bus_ferry', label: 'ဖယ်ရီကား Tracker', group: 'Operations' },
   { key: 'gate_pass', label: 'Gate Pass QR/PIN စစ်ဆေးခွင့်', group: 'Operations' },
@@ -428,7 +443,7 @@ export const BUILTIN_ROLE_LIST = [
 export const DEFAULT_ROLE_PERMISSIONS = {
   operator: [
     'view_dashboard', 'manage_students', 'create_parent_student', 'manage_attendance',
-    'submit_owner', 'manage_fees', 'view_ledger', 'maker_checker', 'hr_manage_staff',
+    'submit_owner', 'student_leave_request', 'student_leave_approve', 'manage_fees', 'view_ledger', 'maker_checker', 'hr_manage_staff',
     'leave_request', 'uniform_pos', 'bus_ferry', 'gate_pass', 'canteen_pos',
     'canteen_menu_manage', 'library_manage', 'timetable_homework', 'grading_manage',
     'custom_subjects_manage', 'visitor_log', 'view_medical_alerts', 'manage_settings',
@@ -436,7 +451,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   ],
   teacher: [
     'view_dashboard', 'manage_students', 'create_parent_student', 'manage_attendance',
-    'submit_operator', 'leave_request', 'bus_ferry', 'gate_pass', 'library_manage',
+    'submit_operator', 'student_leave_request', 'student_leave_approve', 'leave_request', 'bus_ferry', 'gate_pass', 'library_manage',
     'timetable_homework', 'grading_manage', 'custom_subjects_manage', 'view_medical_alerts'
   ],
   accountant: [
@@ -444,15 +459,15 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   ],
   receptionist: [
     'view_dashboard', 'manage_students', 'create_parent_student', 'manage_attendance',
-    'gate_pass', 'visitor_log', 'leave_request'
+    'gate_pass', 'visitor_log', 'student_leave_request', 'leave_request'
   ],
   driver: ['view_dashboard', 'bus_ferry', 'leave_request'],
   security: ['view_dashboard', 'gate_pass', 'visitor_log', 'leave_request'],
   cleaner: ['view_dashboard', 'leave_request'],
   nurse: ['view_dashboard', 'manage_students', 'view_medical_alerts', 'canteen_pos', 'leave_request'],
   staff_other: ['view_dashboard', 'leave_request'],
-  parent: ['view_dashboard'],
-  student: ['view_dashboard']
+  parent: ['view_dashboard', 'student_leave_request'],
+  student: ['view_dashboard', 'student_leave_request']
 };
 
 export function getAllRolesForSchool(school) {
