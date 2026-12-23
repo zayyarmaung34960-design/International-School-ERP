@@ -800,6 +800,43 @@ export function createInitialDemoState() {
     }
   ];
 
+  const studentLeaves = [
+    {
+      id: 'SLV-DEMO-001', leaveNo: 'SLV-DEMO-001', campusId: 'campus_ygn',
+      studentId: 'stu_1', studentCode: 'GHIS-2026-001', studentName: 'မောင်ကောင်းမြတ်ဇင်',
+      grade: 'Grade 3', section: 'A', parentName: 'ဦးကျော်ဇင်', parentPhone: '09-791234567',
+      leaveType: 'sick', leaveLabel: 'နေမကောင်း / ကျန်းမာရေးခွင့်',
+      isUrgent: false, isContagious: false, fromDate: today, toDate: today, dayCount: 1,
+      departureTime: '', expectedArrivalTime: '', pickupPersonName: '', pickupPersonPhone: '',
+      reason: 'အဖျားကြီး၍ ဆရာဝန်ပြပြီး အိမ်တွင် အနားယူရန် လိုအပ်ပါသည်', contactPhone: '09-791234567',
+      source: 'parent', attachmentBlobId: null, submittedByUid: 'u_parent',
+      submittedByName: 'ဦးကျော်ဇင် (Parent)', submittedByRole: 'parent',
+      parentConfirmed: true, parentConfirmedAt: `${today}T01:30:00.000Z`, parentConfirmedBy: 'ဦးကျော်ဇင် (Parent)', parentNote: '',
+      status: 'pending', recommendedBy: '', recommendedAt: '', teacherRemark: '', catchUpNote: '',
+      reviewedBy: '', reviewedByRole: '', reviewedAt: '', rejectionReason: '', returnClearanceNote: '', returnClearedAt: '',
+      attendanceSynced: false, createdAt: `${today}T01:30:00.000Z`, updatedAt: `${today}T01:30:00.000Z`
+    },
+    {
+      id: 'SLV-DEMO-002', leaveNo: 'SLV-DEMO-002', campusId: 'campus_ygn',
+      studentId: 'stu_2', studentCode: 'GHIS-2026-002', studentName: 'မပန်းနုဇင်',
+      grade: 'KG', section: 'B', parentName: 'ဦးကျော်ဇင်', parentPhone: '09-791234567',
+      leaveType: 'religious', leaveLabel: 'ဘာသာရေး / သာသနာရေး',
+      isUrgent: false, isContagious: false, fromDate: today, toDate: today, dayCount: 1,
+      departureTime: '', expectedArrivalTime: '', pickupPersonName: '', pickupPersonPhone: '',
+      reason: 'မိသားစု ဘုန်းကြီးကျောင်း ဆွမ်းကပ်ကိစ္စ ရှိပါသည်', contactPhone: '09-791234567',
+      source: 'parent', attachmentBlobId: null, submittedByUid: 'u_parent',
+      submittedByName: 'ဦးကျော်ဇင် (Parent)', submittedByRole: 'parent',
+      parentConfirmed: true, parentConfirmedAt: `${today}T01:00:00.000Z`, parentConfirmedBy: 'ဦးကျော်ဇင် (Parent)', parentNote: '',
+      status: 'approved', recommendedBy: '', recommendedAt: '', teacherRemark: 'ခွင့်ပြုပါသည်',
+      catchUpNote: 'ပန်းချီစာအုပ် စာမျက်နှာ ၅ ကို အိမ်တွင် ဆွဲခဲ့ပေးပါ',
+      reviewedBy: 'Tr. Hsu Myat Noe (Grade 3)', reviewedByRole: 'teacher', reviewedAt: `${today}T01:20:00.000Z`,
+      rejectionReason: '', returnClearanceNote: '', returnClearedAt: '',
+      attendanceSynced: true, createdAt: `${today}T01:00:00.000Z`, updatedAt: `${today}T01:20:00.000Z`
+    }
+  ];
+
+  const dailyMenus = [];
+
   return {
     schools,
     users,
@@ -813,6 +850,8 @@ export function createInitialDemoState() {
         attendance,
         staff,
         leaves,
+        studentLeaves,
+        dailyMenus,
         payrolls,
         ledger,
         auditLogs,
@@ -828,6 +867,8 @@ export function createInitialDemoState() {
         attendance: [],
         staff: [],
         leaves: [],
+        studentLeaves: [],
+        dailyMenus: [],
         payrolls: [],
         ledger: [],
         auditLogs: [],
