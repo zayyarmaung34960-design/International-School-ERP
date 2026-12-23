@@ -397,6 +397,7 @@ export function AppProvider({ children }) {
       (qDigits.length >= 6 && String(u.phone || '').replace(/[\s\-+()]/g, '') === qDigits)
     );
     if (!found) throw new Error('Demo ID / Gmail / Phone မှားနေပါသည် (owner / operator / teacher1 / parent1 / student1)');
+    if (found.demoPassword && found.demoPassword !== password) throw new Error('Password မှားနေပါသည်');
     setMode('demo');
     setCurrentUser(found);
     const scId = found.schoolId || scList[0]?.id;
