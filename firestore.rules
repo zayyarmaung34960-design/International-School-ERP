@@ -112,7 +112,7 @@ service cloud.firestore {
     match /schools/{schoolId} {
       allow read: if isFounder() || isSchoolMemberRead(schoolId);
       allow create, delete: if isFounder();
-      allow update: if isFounder() || isSchoolAdmin(schoolId);
+      allow update: if isFounder() || (isSchoolAdmin(schoolId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'subscriptionExpiry', 'planTier', 'maxCampuses', 'schoolCode']));
 
       // ALL SUBCOLLECTIONS BELOW ARE PRIVATE TO THE SCHOOL (ZERO Founder read/write access).
 
