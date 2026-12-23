@@ -558,3 +558,71 @@ export function printAlumniTranscript({ school, alumnus }) {
   `;
   openPrintPreview({ htmlBody: html, title: `Transcript-${alumnus.transcriptCode}`, barcodeCode: alumnus.transcriptCode, paperSize: 'a4', school });
 }
+
+export function printStudentLeaveSlip({ school, leave }) {
+  const code = leave.leaveNo || leave.id || 'SLV-0001';
+  const barcode = generateBarcodeSvg(code, { format: 'CODE128', height: 36, barWidth: 1.35 });
+  const statusUpper = String(leave.status || 'pending').toUpperCase();
+  const statusColor =
+    leave.status === 'approved' ? '#047857'
+      : leave.status === 'rejected' ? '#b91c1c'
+      : leave.status === 'escalated' ? '#3730a3'
+      : '#b45309';
+
+  const html = `
+    <div style="max-width:680px;margin:0 auto;border:2px solid #1e1b4b;border-radius:12px;overflow:hidden;background:#fff;">
+      <div style="background:#1e1b4b;color:#fff;padding:14px 18px;text-align:center;">
+        <div style="font-size:17px;font-weight:800;">${escapeHtml(school?.name || 'INTERNATIONAL SCHOOL ERP')}</div>
+        <div style="font-size:12px;opacity:0.9;margin-top:2px;">ကျောင်းသား ခွင့်တိုင်စာ & ခွင့်ပြုချက် လက်မှတ် (Official Student Leave Slip)</div>
+      </div>
+      <div style="padding:16px 18px;font-size:12px;line-height:1.65;">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;background:#f8fafc;border:1px solid #e2e8f0;padding:10px 12px;border-radius:8px;margin-bottom:12px;">
+          <div><b>ခွင့်စာနံပါတ်:</b> <span style="font-family:monospace;">${escapeHtml(code)}</span></div>
+          <div><b>အခြေအနေ:</b> <span style="font-weight:800;color:${statusColor};">${escapeHtml(statusUpper)}</span></div>
+          <div><b>ကျောင်းသား:</b> ${escapeHtml(leave.studentName)} (${escapeHtml(leave.studentCode || '-')})</div>
+          <div><b>အတန်း:</b> ${escapeHtml(leave.grade)}${leave.section ? `-${escapeHtml(leave.section)}` : ''}</div>
+        </div>
+        <table class="rpt-table">
+          <tbody>
+            <tr><th style="width:35%;text-align:left;background:#f8fafc;">ခွင့်အမျိုးအစား</th><td><b>${escapeHtml(leave.leaveLabel || leave.leaveType)}</b>${leave.isContagious ? ' <span style="color:#b91c1c;font-weight:800;">(ကူးစက်ရောဂါ သတိပေး)</span>' : ''}${leave.isUrgent ? ' <span style="color:#b45309;font-weight:800;">(အရေးပေါ်)</span>' : ''}</td></tr>
+            <tr><th style="text-align:left;background:#f8fafc;">ခွင့်ကာလ / ရက်ပေါင်း</th><td>${escapeHtml(leave.fromDate)}${leave.toDate && leave.toDate !== leave.fromDate ? ` → ${escapeHtml(leave.toDate)}` : ''} (<b>${escapeHtml(leave.dayCount)}</b> ရက်)</td></tr>
+            ${leave.departureTime ? `<tr><th style="text-align:left;background:#f8fafc;">စောပြန်ချိန် / လာကြိုသူ</th><td>${escapeHtml(leave.departureTime)} • ${escapeHtml(leave.pickupPersonName || '-')} (${escapeHtml(leave.pickupPersonPhone || '-')})</td></tr>` : ''}
+            ${leave.expectedArrivalTime ? `<tr><th style="text-align:left;background:#f8fafc;">ရောက်ရှိမည့် အချိန်</th><td>${escapeHtml(leave.expectedArrivalTime)}</td></tr>` : ''}
+            <tr><th style="text-align:left;background:#f8fafc;">အကြောင်းရင်း</th><td>${escapeHtml(leave.reason || '-')}</td></tr>
+            <tr><th style="text-align:left;background:#f8fafc;">တိုင်ကြားသူ / ဆက်သွယ်ရန်</th><td>${escapeHtml(leave.submittedByName || '-')} (${escapeHtml(leave.submittedByRole || '-')}) • ${escapeHtml(leave.contactPhone || '-')}</td></tr>
+            <tr><th style="text-align:left;background:#f8fafc;">မိဘ သိရှိအတည်ပြုချက်</th><td>${leave.parentConfirmed ? `✓ အတည်ပြုပြီး (${escapeHtml(leave.parentConfirmedBy || 'Parent')})` : 'မိဘ အတည်ပြုရန် စောင့်ဆိုင်းနေသည်'}</td></tr>
+            ${leave.teacherRemark ? `<tr><th style="text-align:left;background:#f8fafc;">ဆရာမ / ကျောင်း မှတ်ချက်</th><td>${escapeHtml(leave.teacherRemark)}</td></tr>` : ''}
+            ${leave.rejectionReason ? `<tr><th style="text-align:left;background:#fef2f2;color:#b91c1c;">ငြင်းပယ်ရသည့် အကြောင်းရင်း</th><td style="color:#b91c1c;">${escapeHtml(leave.rejectionReason)}</td></tr>` : ''}
+            ${leave.catchUpNote ? `<tr><th style="text-align:left;background:#ecfdf5;color:#065f46;">ပြန်လာချိန် လိုက်လုပ်ရမည့် အိမ်စာ</th><td style="color:#065f46;">${escapeHtml(leave.catchUpNote)}</td></tr>` : ''}
+            ${leave.returnClearanceNote ? `<tr><th style="text-align:left;background:#f0f9ff;color:#075985;">ကျောင်းပြန်တက်ခွင့် ဆေးစစ်မှတ်ချက်</th><td>${escapeHtml(leave.returnClearanceNote)} (${escapeHtml(leave.returnClearedAt || '')})</td></tr>` : ''}
+          </tbody>
+        </table>
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap;margin-top:16px;">
+          <div style="font-size:11px;color:#475569;">
+            <div>_______________________</div>
+            <div style="margin-top:4px;font-weight:700;">အတည်ပြုသူ: ${escapeHtml(leave.reviewedBy || 'Homeroom / Principal')}</div>
+            <div>Issued: ${escapeHtml(new Date(leave.createdAt || Date.now()).toLocaleDateString())}</div>
+          </div>
+          <div style="width:190px;text-align:center;">
+            <div style="font-size:9px;font-weight:700;color:#4338ca;">LEAVE VERIFICATION</div>
+            ${barcode}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  const receiptLines = [
+    { type: 'text', text: school?.name || 'INTERNATIONAL SCHOOL ERP', align: 'center', bold: true, big: true },
+    { type: 'text', text: 'ကျောင်းသား ခွင့်တိုင်စာ', align: 'center', bold: true },
+    { type: 'divider' },
+    { type: 'row', left: 'Leave No:', right: String(code), bold: true },
+    { type: 'row', left: 'Student:', right: String(leave.studentName || ''), bold: true },
+    { type: 'row', left: 'Grade:', right: String(leave.grade || '') },
+    { type: 'row', left: 'Type:', right: String(leave.leaveLabel || leave.leaveType) },
+    { type: 'row', left: 'Dates:', right: `${leave.fromDate} (${leave.dayCount}d)` },
+    { type: 'row', left: 'Status:', right: statusUpper, bold: true },
+    { type: 'divider' },
+    { type: 'text', text: `Reason: ${leave.reason || '-'}`, align: 'left', small: true }
+  ];
+  openPrintPreview({ htmlBody: html, title: `StudentLeave-${code}`, barcodeCode: code, barcodeFormat: 'CODE128', receiptLines, paperSize: 'a4', school });
+}
