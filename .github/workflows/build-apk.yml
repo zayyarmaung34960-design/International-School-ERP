@@ -90,10 +90,11 @@ jobs:
       - name: Sync Capacitor Android Project
         run: npx cap sync android
 
-      - name: Patch AndroidManifest.xml (Camera Scanner & Status-Bar Notifications)
+      - name: Patch AndroidManifest.xml & Generate Notification Icons (BT/USB/Camera/Notif)
         run: |
           python3 - <<'PY'
-          import os
+          import os, struct, zlib
+
           path = "android/app/src/main/AndroidManifest.xml"
           with open(path, "r", encoding="utf-8") as f:
               txt = f.read()
@@ -103,22 +104,78 @@ jobs:
               '    <uses-permission android:name="android.permission.VIBRATE" />',
               '    <uses-permission android:name="android.permission.WAKE_LOCK" />',
               '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />',
+              '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />',
               '    <uses-feature android:name="android.hardware.camera" android:required="false" />',
               '    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
+              '    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />',
+              '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />',
+              '    <uses-feature android:name="android.hardware.usb.host" android:required="false" />',
           ]
           missing = [p for p in perms if p.strip() not in txt]
           if missing:
               txt = txt.replace("<application", "\n".join(missing) + "\n\n    <application", 1)
           channel_meta = (
               '        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" '
-              'android:value="school_erp_alerts" />'
+              'android:value="school_erp_alerts" />\n'
+              '        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" '
+              'android:resource="@drawable/ic_stat_erp_notif" />'
           )
           if "default_notification_channel_id" not in txt:
               txt = txt.replace("</application>", channel_meta + "\n    </application>", 1)
+          if "ru.a402d.rawbtprinter" not in txt:
+              queries_block = (
+                  '    <queries>\n'
+                  '        <package android:name="ru.a402d.rawbtprinter" />\n'
+                  '        <intent>\n'
+                  '            <action android:name="android.intent.action.VIEW" />\n'
+                  '            <data android:scheme="rawbt" />\n'
+                  '        </intent>\n'
+                  '    </queries>\n\n'
+              )
+              txt = txt.replace("<application", queries_block + "    <application", 1)
           with open(path, "w", encoding="utf-8") as f:
               f.write(txt)
           print("=== Patched AndroidManifest.xml ===")
           print(txt)
+
+          def make_notif_png(size):
+              raw = bytearray()
+              cx = (size - 1) / 2.0
+              cy = (size - 1) / 2.0
+              for y in range(size):
+                  raw.append(0)
+                  nx = (y - cy) / (size * 0.5)
+                  for x in range(size):
+                      mx = (x - cx) / (size * 0.5)
+                      in_diamond = (abs(mx) * 0.85 + abs(nx + 0.12) * 1.45) <= 0.72
+                      in_base = (abs(mx) <= 0.36) and (0.08 <= nx <= 0.42)
+                      in_tassel = (0.50 <= mx <= 0.60) and (-0.08 <= nx <= 0.44)
+                      alpha = 255 if (in_diamond or in_base or in_tassel) else 0
+                      raw.extend((255, 255, 255, alpha))
+              def chunk(ctype, data):
+                  crc = zlib.crc32(ctype + data) & 0xffffffff
+                  return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+              ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+              return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
+
+          densities = {
+              "drawable-mdpi": 24,
+              "drawable-hdpi": 36,
+              "drawable-xhdpi": 48,
+              "drawable-xxhdpi": 72,
+              "drawable-xxxhdpi": 96,
+          }
+          for folder, sz in densities.items():
+              dpath = os.path.join("android/app/src/main/res", folder)
+              os.makedirs(dpath, exist_ok=True)
+              out_f = os.path.join(dpath, "ic_stat_erp_notif.png")
+              with open(out_f, "wb") as fp:
+                  fp.write(make_notif_png(sz))
+              print(f"Generated {out_f} ({sz}x{sz})")
           PY
 
       - name: Build Signed Release APK or Debug APK Fallback & Print SHA-1
