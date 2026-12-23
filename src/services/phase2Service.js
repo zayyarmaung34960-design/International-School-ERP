@@ -1,4 +1,4 @@
-import { doc, setDoc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../firebase';
 import {
   loadDemoDB,
@@ -9,7 +9,7 @@ import {
   markAttendanceRecord,
   createInvoice
 } from './erpService';
-import { safeInt, generateSafeCode, normalizeMyanmarText } from '../utils/guardrails';
+import { safeInt, generateSafeCode, normalizeMyanmarText, getLocalDateStr, getLocalTimeStr, getLocalMonthStr } from '../utils/guardrails';
 
 // ================= 1. UNIFORM & BOOKSHOP POS =================
 export async function upsertUniformItem(schoolId, itemData, actor, mode = 'demo') {
@@ -192,7 +192,7 @@ export async function upsertBusRoute(schoolId, routeData, actor, mode = 'demo') 
 }
 
 export async function recordBusBoardingStep(schoolId, { route, student, date, stepField }, actor, mode = 'demo') {
-  const nowTime = new Date().toTimeString().slice(0, 5);
+  const nowTime = getLocalTimeStr();
   const id = `blog_${date}_${student.id}`;
   const patch = {
     id,
@@ -230,7 +230,7 @@ export async function recordBusBoardingStep(schoolId, { route, student, date, st
 }
 
 export async function generateMonthlyBusInvoices(schoolId, route, students = [], academicYear = '2026-2027', actor, mode = 'demo') {
-  const ym = new Date().toISOString().slice(0, 7);
+  const ym = getLocalMonthStr();
   const assigned = students.filter((s) => (route.assignedStudentIds || []).includes(s.id) && !s.isArchived);
   let count = 0;
   for (const stu of assigned) {
@@ -269,7 +269,7 @@ export async function issueGuardianGatePass(schoolId, payload, actor, mode = 'de
     guardianName: normalizeMyanmarText(payload.guardianName),
     relation: payload.relation || 'Authorized Guardian',
     guardianPhone: payload.guardianPhone || '',
-    validDate: payload.validDate || new Date().toISOString().slice(0, 10),
+    validDate: payload.validDate || getLocalDateStr(),
     note: payload.note || '',
     photoBlobId: payload.photoBlobId || null,
     status: 'active',
@@ -322,17 +322,35 @@ export async function verifyAndUseGatePass(schoolId, pass, decision = 'use', act
     }
   }
   if (decision === 'use') {
-    const today = nowIso.slice(0, 10);
+    const today = getLocalDateStr();
+    const nowTime = getLocalTimeStr();
+    const attId = `att_${today}_${pass.studentId}`;
+    let existingAtt = {};
+    if (mode === 'live' && isFirebaseConfigured() && db) {
+      try {
+        const snap = await getDoc(doc(db, 'schools', schoolId, 'attendance', attId));
+        if (snap.exists()) existingAtt = snap.data();
+      } catch {}
+    } else {
+      const state = loadDemoDB();
+      existingAtt = (ensureSchoolBucket(state, schoolId).attendance || []).find((a) => a.id === attId) || {};
+    }
     await markAttendanceRecord(schoolId, {
+      ...existingAtt,
+      id: attId,
       studentId: pass.studentId,
-      studentName: pass.studentName,
-      studentCode: pass.passCode,
-      grade: pass.grade,
-      campusId: pass.campusId,
+      studentName: existingAtt.studentName || pass.studentName,
+      studentCode: existingAtt.studentCode || pass.studentCode || '',
+      grade: existingAtt.grade || pass.grade,
+      campusId: existingAtt.campusId || pass.campusId,
       date: today,
-      status: 'present',
+      status: existingAtt.status || 'present',
       pickUpConfirmedByTeacher: true,
-      pickUpConfirmedByParent: true
+      pickUpTeacherTime: nowTime,
+      pickUpConfirmedByParent: true,
+      pickUpParentTime: existingAtt.pickUpParentTime || nowTime,
+      releasedViaPass: pass.passCode,
+      releasedToGuardian: pass.guardianName
     }, actor, mode);
     await pushNotification(schoolId, {
       title: `✅ ကလေးလွှဲပြောင်းအတည်ပြုပြီး (${pass.studentName})`,
@@ -436,7 +454,7 @@ export async function updateCanteenDailyLimit(schoolId, student, newLimitMMK, mo
     else {
       bucket.canteenWallets.push({
         studentId: student.id, studentName: student.fullName, studentCode: student.studentCode,
-        campusId: student.campusId, balanceMMK: 0, dailyLimitMMK: limitVal, spentTodayMMK: 0, lastSpendDate: new Date().toISOString().slice(0, 10)
+        campusId: student.campusId, balanceMMK: 0, dailyLimitMMK: limitVal, spentTodayMMK: 0, lastSpendDate: getLocalDateStr()
       });
     }
     saveDemoDB(state);
@@ -447,7 +465,7 @@ export async function chargeCanteenPurchase(schoolId, { student, items, totalMMK
   const amt = safeInt(totalMMK, 0);
   const txnId = generateSafeCode('CTX');
   const nowIso = new Date().toISOString();
-  const today = nowIso.slice(0, 10);
+  const today = getLocalDateStr();
   const desc = items.map((i) => `${i.name} ×${i.qty}`).join(', ');
   const txn = {
     id: txnId,
@@ -462,10 +480,25 @@ export async function chargeCanteenPurchase(schoolId, { student, items, totalMMK
     createdAt: nowIso
   };
   if (mode === 'live' && isFirebaseConfigured() && db) {
+    const wRef = doc(db, 'schools', schoolId, 'canteen_wallets', student.id);
+    const wSnap = await getDoc(wRef);
+    const wData = wSnap.exists() ? wSnap.data() : { balanceMMK: 0, dailyLimitMMK: 10000, spentTodayMMK: 0, lastSpendDate: '' };
+    const isNewDay = wData.lastSpendDate !== today;
+    const prevSpent = isNewDay ? 0 : safeInt(wData.spentTodayMMK);
+    const nextBalance = safeInt(wData.balanceMMK) - amt;
+    if (nextBalance < 0) throw new Error('Wallet လက်ကျန်ငွေ မလုံလောက်ပါ — Top-up အရင်ဖြည့်ပါ။');
+    if (prevSpent + amt > safeInt(wData.dailyLimitMMK, 10000)) {
+      throw new Error(`ယနေ့သုံးစွဲခွင့် ကန့်သတ်ချက် (${safeInt(wData.dailyLimitMMK, 10000).toLocaleString()} MMK) ကျော်နေပါသည်။`);
+    }
     await setDoc(doc(db, 'schools', schoolId, 'canteen_txns', txnId), { ...txn, createdAtServer: serverTimestamp() });
-    await setDoc(doc(db, 'schools', schoolId, 'canteen_wallets', student.id), {
-      balanceMMK: increment(-amt),
-      spentTodayMMK: increment(amt),
+    await setDoc(wRef, {
+      studentId: student.id,
+      studentName: student.fullName,
+      studentCode: student.studentCode,
+      campusId: student.campusId,
+      balanceMMK: nextBalance,
+      dailyLimitMMK: safeInt(wData.dailyLimitMMK, 10000),
+      spentTodayMMK: prevSpent + amt,
       lastSpendDate: today,
       updatedAtServer: serverTimestamp()
     }, { merge: true });
@@ -530,8 +563,8 @@ export async function borrowLibraryBook(schoolId, { book, student, loanDays = 7 
     studentCode: student.studentCode,
     studentName: student.fullName,
     campusId: student.campusId,
-    borrowedAt: today.toISOString().slice(0, 10),
-    dueDate: due.toISOString().slice(0, 10),
+    borrowedAt: getLocalDateStr(today),
+    dueDate: getLocalDateStr(due),
     returnedAt: '',
     fineMMK: 0,
     status: 'borrowed'
@@ -558,7 +591,7 @@ export async function borrowLibraryBook(schoolId, { book, student, loanDays = 7 
 }
 
 export async function returnLibraryBook(schoolId, { loan, fineMMK = 0, recordFineToLedger = true }, actor, mode = 'demo') {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateStr();
   const fine = safeInt(fineMMK, 0);
   const nowIso = new Date().toISOString();
   if (mode === 'live' && isFirebaseConfigured() && db) {
@@ -629,7 +662,7 @@ export async function createHomeworkItem(schoolId, hwData, actor, mode = 'demo')
     subject: normalizeMyanmarText(hwData.subject),
     title: normalizeMyanmarText(hwData.title),
     description: normalizeMyanmarText(hwData.description || ''),
-    dueDate: hwData.dueDate || new Date().toISOString().slice(0, 10),
+    dueDate: hwData.dueDate || getLocalDateStr(),
     teacherName: actor?.fullName || 'Teacher',
     completedByStudentIds: [],
     createdAt: new Date().toISOString()
@@ -774,7 +807,7 @@ export async function deleteCanteenMenuItem(schoolId, itemId, actor, mode = 'dem
 }
 
 export async function publishDailyCanteenMenu(schoolId, payload, actor, mode = 'demo') {
-  const dateStr = payload.date || new Date().toISOString().slice(0, 10);
+  const dateStr = payload.date || getLocalDateStr();
   const record = {
     id: dateStr,
     date: dateStr,

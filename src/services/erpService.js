@@ -26,7 +26,6 @@ import {
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { auth, db, googleProvider, isFirebaseConfigured, getSecondaryAuth } from '../firebase';
-import { showStatusBarNotification } from './notificationService';
 import { createInitialDemoState } from '../data/demoSeed';
 import { buildDefaultFeatureFlags, DEFAULT_SCHOOL_CONFIG } from '../config/features';
 import {
@@ -38,7 +37,8 @@ import {
   normalizeStudent,
   normalizeInvoice,
   normalizePayment,
-  CURRENT_SCHEMA_VERSION
+  CURRENT_SCHEMA_VERSION,
+  getLocalDateStr
 } from '../utils/guardrails';
 
 const DEMO_STORAGE_KEY = 'international_school_erp_demo_v3';
@@ -404,6 +404,7 @@ export async function createLinkedUserAccount({
       createdAt: serverTimestamp()
     };
     await setDoc(doc(db, 'users', uid), profile);
+    const failedAliases = [];
     for (const ak of aliasKeys) {
       try {
         await setDoc(doc(db, 'login_aliases', ak), {
@@ -414,10 +415,13 @@ export async function createLinkedUserAccount({
           updatedAt: serverTimestamp()
         });
       } catch (e) {
-        console.warn('Alias write skipped:', ak, e?.message);
+        failedAliases.push(`${ak} (${e?.message || 'permission'})`);
       }
     }
     await signOut(secAuth);
+    if (failedAliases.length > 0) {
+      return { ...profile, _aliasWarning: `Login Alias အချို့ သိမ်းမရပါ: ${failedAliases.join(', ')}` };
+    }
     return profile;
   }
 
@@ -577,8 +581,8 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
   if (!schoolId) return null;
   if (role === 'founder' && mode === 'live') return null;
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    const isAdmin = ['founder', 'owner', 'operator'].includes(role);
-    const isVaultAllowed = ['founder', 'owner'].includes(role);
+    const isAdmin = ['owner', 'operator', 'accountant'].includes(role);
+    const isVaultAllowed = role === 'owner';
     const col = (name, lim = 200, allowed = true) => {
       if (!allowed) return Promise.resolve([]);
       return getDocs(query(collection(db, 'schools', schoolId, name), orderBy('createdAt', 'desc'), limit(lim)))
@@ -622,7 +626,7 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
     leaves: bucket.leaves,
     payrolls: bucket.payrolls,
     ledger: bucket.ledger || [], auditLogs: bucket.auditLogs || [], notifications: bucket.notifications || [],
-    uniformItems: bucket.uniformItems || [], uniformSales: bucket.uniformSales || [], busRoutes: bucket.busRoutes || [], busLogs: bucket.busLogs || [], gatePasses: bucket.gatePasses || [], canteenMenu: bucket.canteenMenu || [], canteenWallets: bucket.canteenWallets || [], canteenTxns: bucket.canteenTxns || [], libraryBooks: bucket.libraryBooks || [], libraryLoans: bucket.libraryLoans || [], timetable: bucket.timetable || [], homeworks: bucket.homeworks || [], ptcSlots: bucket.ptcSlots || [],
+    uniformItems: bucket.uniformItems || [], uniformSales: bucket.uniformSales || [], busRoutes: bucket.busRoutes || [], busLogs: bucket.busLogs || [], gatePasses: bucket.gatePasses || [], canteenMenu: bucket.canteenMenu || [], dailyMenus: bucket.dailyMenus || [], canteenWallets: bucket.canteenWallets || [], canteenTxns: bucket.canteenTxns || [], libraryBooks: bucket.libraryBooks || [], libraryLoans: bucket.libraryLoans || [], timetable: bucket.timetable || [], homeworks: bucket.homeworks || [], ptcSlots: bucket.ptcSlots || [],
     handoverBatches: bucket.handoverBatches || [], gradeReports: bucket.gradeReports || [], makerCheckerRequests: bucket.makerCheckerRequests || [], securityDeposits: bucket.securityDeposits || [], dunningLogs: bucket.dunningLogs || [], safeguardingCases: bucket.safeguardingCases || [], senIepPlans: bucket.senIepPlans || [], expatDocs: bucket.expatDocs || [], ecaClubs: bucket.ecaClubs || [], campusVisitors: bucket.campusVisitors || [], alumniRecords: bucket.alumniRecords || []
   };
 }
@@ -657,16 +661,15 @@ export async function appendAuditLog(schoolId, { action, actorName, actorRole, s
   return entry;
 }
 
-export async function pushNotification(schoolId, { title, body, targetRoles = ['owner', 'operator'] }, mode = 'demo') {
-  try {
-    showStatusBarNotification({ title: title || 'International School ERP', body: body || '' });
-  } catch {}
+export async function pushNotification(schoolId, { title, body, targetRoles = ['owner', 'operator'], senderUid = '' }, mode = 'demo') {
   const note = {
     id: generateSafeCode('NTF'),
     title,
     body,
     targetRoles,
+    senderUid: senderUid || (auth?.currentUser?.uid || ''),
     read: false,
+    readBy: [],
     createdAt: new Date().toISOString()
   };
   if (mode === 'live' && isFirebaseConfigured() && db) {
@@ -1069,7 +1072,7 @@ export async function upsertStaff(schoolId, staffData, actor, mode = 'demo') {
     isArchived: Boolean(staffData.isArchived),
     rateHistory: Array.isArray(staffData.rateHistory)
       ? staffData.rateHistory
-      : [{ amountMMK: safeInt(staffData.baseSalaryMMK, 500000), effectiveDate: staffData.effectiveDate || new Date().toISOString().slice(0, 10), note: 'Initial Rate' }],
+      : [{ amountMMK: safeInt(staffData.baseSalaryMMK, 500000), effectiveDate: staffData.effectiveDate || getLocalDateStr(), note: 'Initial Rate' }],
     createdAt: staffData.createdAt || new Date().toISOString()
   };
   if (mode === 'live' && isFirebaseConfigured() && db) {
@@ -1157,7 +1160,7 @@ export async function createPayrollPayout(schoolId, payload, actor, mode = 'demo
   await pushNotification(schoolId, {
     title: 'လစာငွေလွှဲ အတည်ပြုရန်',
     body: `${pr.staffName} အတွက် ${pr.monthLabel} လစာ ${netSalaryMMK.toLocaleString()} MMK (Ref *****${pr.last5Digits || 'Photo'}) လွှဲပြီးပါပြီ။`,
-    targetRoles: ['teacher']
+    targetRoles: Array.from(new Set([payload.staffRole || 'teacher', 'owner']))
   }, mode);
   return pr;
 }
@@ -1332,14 +1335,7 @@ export async function pushSchoolNotification(schoolId, notif, mode = 'demo') {
     read: false,
     createdAt: new Date().toISOString()
   };
-  // Trigger native browser/web notification if permission granted
-  try {
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      new Notification(item.title, { body: item.body });
-    }
-  } catch {
-    // ignore browser notification errors
-  }
+  // Recipient devices trigger status-bar notifications via onSnapshot / FCM (never self-notify sender)
   if (mode === 'live' && isFirebaseConfigured() && db && schoolId) {
     await setDoc(doc(db, 'schools', schoolId, 'notifications', item.id), {
       ...item,
@@ -1415,4 +1411,51 @@ export async function saveUserFcmToken(uid, token, mode = 'demo') {
       });
     } catch {}
   }
+}
+
+export async function markAllNotificationsRead(schoolId, userUid, notifications = [], mode = 'demo') {
+  if (!schoolId || !userUid) return;
+  const unread = (notifications || []).filter((n) => !n.read && !(Array.isArray(n.readBy) && n.readBy.includes(userUid)));
+  if (unread.length === 0) return;
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await Promise.all(
+      unread.map((n) =>
+        updateDoc(doc(db, 'schools', schoolId, 'notifications', n.id), {
+          readBy: arrayUnion(userUid)
+        }).catch(() => {})
+      )
+    );
+    return;
+  }
+  const state = loadDemoDB();
+  const list = ensureSchoolBucket(state, schoolId).notifications || [];
+  for (const n of list) {
+    const rb = Array.isArray(n.readBy) ? n.readBy : [];
+    if (!rb.includes(userUid)) n.readBy = [...rb, userUid];
+  }
+  saveDemoDB(state);
+}
+
+export async function fetchAttendanceForDate(schoolId, dateStr, mode = 'demo') {
+  if (!schoolId || !dateStr) return [];
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    try {
+      const snap = await getDocs(query(collection(db, 'schools', schoolId, 'attendance'), where('date', '==', dateStr)));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch { return []; }
+  }
+  const state = loadDemoDB();
+  return (ensureSchoolBucket(state, schoolId).attendance || []).filter((a) => a.date === dateStr);
+}
+
+export async function fetchHandoverBatchesForDate(schoolId, dateStr, mode = 'demo') {
+  if (!schoolId || !dateStr) return [];
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    try {
+      const snap = await getDocs(query(collection(db, 'schools', schoolId, 'handover_batches'), where('date', '==', dateStr)));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch { return []; }
+  }
+  const state = loadDemoDB();
+  return (ensureSchoolBucket(state, schoolId).handoverBatches || []).filter((b) => b.date === dateStr);
 }

@@ -1,4 +1,4 @@
-import { doc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../firebase';
 import {
   loadDemoDB,
@@ -168,7 +168,7 @@ export async function submitMakerCheckerRequest(schoolId, payload, actor, mode =
   await pushNotification(schoolId, {
     title: '🛡️ Maker-Checker အတည်ပြုရန် တောင်းဆိုချက်',
     body: `${req.makerName} မှ ${req.studentName} (${req.type}: ${req.amountMMK.toLocaleString()} MMK) ခွင့်ပြုချက်တောင်းထားပါသည်။`,
-    targetRoles: ['owner', 'founder']
+    targetRoles: ['owner']
   }, mode);
   return req;
 }
@@ -189,7 +189,20 @@ export async function decideMakerCheckerRequest(schoolId, req, decision, decisio
       if (req.type === 'invoice_void') {
         await updateDoc(doc(db, 'schools', schoolId, 'invoices', req.invoiceId), { status: 'voided', balanceMMK: 0 });
       } else {
-        // Waiver / Credit Note reduces balance
+        const invRef = doc(db, 'schools', schoolId, 'invoices', req.invoiceId);
+        const invSnap = await getDoc(invRef);
+        if (invSnap.exists()) {
+          const inv = invSnap.data();
+          const nextDisc = safeInt(inv.discountMMK) + safeInt(req.amountMMK);
+          const nextTotal = Math.max(0, safeInt(inv.totalMMK) - safeInt(req.amountMMK));
+          const nextBal = Math.max(0, nextTotal - safeInt(inv.paidMMK));
+          await updateDoc(invRef, {
+            discountMMK: nextDisc,
+            totalMMK: nextTotal,
+            balanceMMK: nextBal,
+            status: nextBal === 0 ? 'verified' : inv.status
+          });
+        }
         const ledId = generateSafeCode('LED');
         await setDoc(doc(db, 'schools', schoolId, 'ledger', ledId), {
           id: ledId, entryNo: ledId, campusId: req.campusId, type: 'expense', category: 'Fee Waiver / Credit Note',
@@ -247,6 +260,10 @@ export async function sendDunningNotice(schoolId, { invoice, daysOverdue, stage,
   };
   if (mode === 'live' && isFirebaseConfigured() && db) {
     await setDoc(doc(db, 'schools', schoolId, 'dunning_logs', id), { ...log, createdAtServer: serverTimestamp() });
+    if (holdReportCard && invoice.studentId) {
+      const rptSnap = await getDocs(query(collection(db, 'schools', schoolId, 'grade_reports'), where('studentId', '==', invoice.studentId)));
+      await Promise.all(rptSnap.docs.map((d) => updateDoc(d.ref, { holdDueToFee: true })));
+    }
   } else {
     const state = loadDemoDB();
     const bucket = ensureSchoolBucket(state, schoolId);
