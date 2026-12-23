@@ -188,13 +188,14 @@ export default function LoginPage() {
               <Sparkles className="w-4 h-4 text-amber-500" />
               <span>တစ်ချက်နှိပ် စမ်းသပ်ဝင်ရောက်ရန် (Instant Role Preview)</span>
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               {[
                 { role: 'founder', label: 'Founder', sub: 'Tier 1' },
                 { role: 'owner', label: 'Owner', sub: 'Tier 2' },
                 { role: 'operator', label: 'Operator', sub: 'Tier 3' },
                 { role: 'teacher', label: 'Teacher', sub: 'Staff' },
-                { role: 'parent', label: 'Parent', sub: 'Portal' }
+                { role: 'parent', label: 'Parent', sub: 'Portal' },
+                { role: 'student', label: 'Student', sub: 'Learn' }
               ].map((item) => (
                 <button
                   key={item.role}

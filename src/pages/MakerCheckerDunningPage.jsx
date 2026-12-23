@@ -39,7 +39,7 @@ export default function MakerCheckerDunningPage() {
   const students = byCampus(workspace.students).filter((s) => !s.isArchived);
   const staff = byCampus(workspace.staff).filter((s) => !s.isArchived);
 
-  const isChecker = ['founder', 'owner'].includes(currentUser?.role);
+  const isChecker = currentUser?.role === 'owner';
 
   const [reqForm, setReqForm] = useState({
     type: 'fee_waiver',

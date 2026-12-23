@@ -11,7 +11,7 @@ export default function SafeguardingSenPage() {
   const [showNewCase, setShowNewCase] = useState(false);
   const [showNewIep, setShowNewIep] = useState(false);
 
-  const canAccessVault = ['founder', 'owner'].includes(currentUser?.role);
+  const canAccessVault = currentUser?.role === 'owner';
   const byCampus = (arr = []) => (activeCampusId === 'all' ? arr : arr.filter((x) => x.campusId === activeCampusId));
   const students = byCampus(workspace.students).filter((s) => !s.isArchived);
   const cases = byCampus(workspace.safeguardingCases);

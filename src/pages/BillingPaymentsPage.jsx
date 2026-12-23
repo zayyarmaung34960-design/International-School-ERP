@@ -11,6 +11,7 @@ import {
   Printer
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { hasPermission } from '../config/features';
 import {
   formatMoney,
   safeInt,
@@ -42,7 +43,7 @@ export default function BillingPaymentsPage() {
   const invoices = byCampus(workspace.invoices);
   const payments = byCampus(workspace.payments);
   const pendingCount = payments.filter((p) => p.status === 'pending_verification').length;
-  const canVerify = ['founder', 'owner', 'operator'].includes(currentUser?.role);
+  const canVerify = hasPermission(activeSchool, currentUser, 'manage_fees');
 
   const [invForm, setInvForm] = useState({
     studentId: '',

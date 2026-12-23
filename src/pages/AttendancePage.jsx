@@ -5,6 +5,7 @@ import { normalizeScannerInput, codesMatch } from '../utils/barcode';
 import CameraScannerModal from '../components/CameraScannerModal';
 import { markAttendanceRecord, saveHandoverBatch, pushNotification } from '../services/erpService';
 import { hasMedicalAlert } from '../utils/guardrails';
+import { hasPermission } from '../config/features';
 import Avatar from '../components/Avatar';
 
 export default function AttendancePage() {
@@ -12,10 +13,15 @@ export default function AttendancePage() {
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [scanInput, setScanInput] = useState('');
   const [showScanner, setShowScanner] = useState(false);
+  const [onlyMyGrades, setOnlyMyGrades] = useState(() => Array.isArray(currentUser?.assignedGrades) && currentUser.assignedGrades.length > 0);
 
   const cutoff = activeSchool?.config?.attendanceCutoff || '08:30';
+  const myAssignedGrades = Array.isArray(currentUser?.assignedGrades) ? currentUser.assignedGrades : [];
   const students = (workspace.students || []).filter(
-    (s) => !s.isArchived && (activeCampusId === 'all' || s.campusId === activeCampusId)
+    (s) =>
+      !s.isArchived &&
+      (activeCampusId === 'all' || s.campusId === activeCampusId) &&
+      (!onlyMyGrades || myAssignedGrades.length === 0 || myAssignedGrades.includes(s.grade))
   );
   const attMap = new Map(
     (workspace.attendance || [])
@@ -93,12 +99,23 @@ export default function AttendancePage() {
           <h1 className="text-xl font-extrabold text-slate-900">တက်ရောက်မှုနှင့် ကြို/ပို့ အတည်ပြုစနစ်</h1>
           <p className="text-xs text-slate-500">Cut-off Time: <b>{cutoff}</b> • USB/Bluetooth Barcode Scanner (မြန်မာကီးဘုတ် Auto-Fix ပါဝင်သည်)</p>
         </div>
-        <input
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold"
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          {myAssignedGrades.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOnlyMyGrades((v) => !v)}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold ${onlyMyGrades ? 'bg-indigo-700 text-white border-indigo-700' : 'bg-white text-slate-700 border-slate-300'}`}
+            >
+              {onlyMyGrades ? `မိမိအတန်း (${myAssignedGrades.join(', ')})` : 'အတန်းအားလုံး ပြနေသည်'}
+            </button>
+          )}
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold"
+          />
+        </div>
       </div>
 
       {/* Barcode Scanner Box */}
@@ -128,10 +145,8 @@ export default function AttendancePage() {
       {/* Roll Call Table */}
       {/* Handover Escalation Bar: Parent <-> Teacher -> Operator -> Owner */}
       {(() => {
-        const isFounder = currentUser?.role === 'founder';
-        const isTeacher = currentUser?.role === 'teacher';
-        const isOperator = currentUser?.role === 'operator';
-        const isOwner = currentUser?.role === 'owner';
+        const canSubmitOp = hasPermission(activeSchool, currentUser, 'submit_operator') || ['owner', 'operator'].includes(currentUser?.role);
+        const canSubmitOwner = hasPermission(activeSchool, currentUser, 'submit_owner') || ['owner', 'operator'].includes(currentUser?.role);
         const allBatches = (workspace.handoverBatches || []).filter((b) => b.date === date);
         const ownerBatch = allBatches.find((b) => b.level === 'owner');
         const uniqueGrades = Array.from(new Set(students.map((s) => s.grade || 'Unassigned')));
@@ -192,10 +207,10 @@ export default function AttendancePage() {
                 <p className="text-[11px] text-indigo-700">
                   နေ့စွဲ: {date} • ပေးပို့ပြီးအတန်း: {submittedGrades.length} / {uniqueGrades.length}
                   {ownerBatch ? ` • ✅ Owner ထံ ပေးပို့ပြီး (${ownerBatch.presentCount}/${ownerBatch.totalCount} ဦး — ${ownerBatch.submittedBy})` : ''}
-                  {isFounder ? ' • 👁 Founder Read-Only' : ''}
+                  
                 </p>
               </div>
-              {!isFounder && (isOperator || isOwner) && (
+              {canSubmitOwner && (
                 <button
                   type="button"
                   onClick={handleOperatorSubmitAll}
@@ -205,7 +220,7 @@ export default function AttendancePage() {
                 </button>
               )}
             </div>
-            {!isFounder && (isTeacher || isOperator || isOwner) && uniqueGrades.length > 0 && (
+            {(canSubmitOp || canSubmitOwner) && uniqueGrades.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {uniqueGrades.map((g) => {
                   const done = submittedGrades.includes(g);

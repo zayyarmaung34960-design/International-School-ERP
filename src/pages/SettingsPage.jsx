@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Sliders,
   Building2,
@@ -8,21 +8,66 @@ import {
   Plus,
   LogOut,
   RotateCcw,
-  Save
+  Save,
+  Trash2,
+  KeyRound,
+  BellRing,
+  Camera
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { FEATURE_CATALOG, getAllRolesForSchool, getAllPermissionsForSchool, getRolePermissionState, hasPermission } from '../config/features';
-import { updateSchoolRecord, createLinkedUserAccount, forceLogoutUser, changeOwnPasswordLive, updateUserProfileRecord } from '../services/erpService';
+import {
+  FEATURE_CATALOG,
+  getAllRolesForSchool,
+  getAllPermissionsForSchool,
+  getRolePermissionState,
+  DEFAULT_ROLE_PERMISSIONS,
+  hasPermission
+} from '../config/features';
+import {
+  updateSchoolRecord,
+  createLinkedUserAccount,
+  forceLogoutUser,
+  changeOwnPasswordLive,
+  updateUserProfileRecord
+} from '../services/erpService';
 import { sendTestSystemNotification } from '../services/notificationService';
-import CameraScannerModal from '../components/CameraScannerModal';
-import Modal from '../components/Modal';
 import { triggerRawBtTestPrint, openPrintPreview } from '../utils/printEngine';
 import { normalizeScannerInput } from '../utils/barcode';
 import { downloadJsonBackup } from '../utils/guardrails';
+import CameraScannerModal from '../components/CameraScannerModal';
+import Modal from '../components/Modal';
 
 export default function SettingsPage() {
-  const { activeSchool, activeSchoolId, users, workspace, currentUser, mode, refreshData, handleResetDemo, showToast } = useApp();
-  const [tab, setTab] = useState('features'); // 'features' | 'config' | 'campuses' | 'users' | 'hardware'
+  const {
+    activeSchool,
+    activeSchoolId,
+    users,
+    workspace,
+    currentUser,
+    mode,
+    refreshData,
+    handleResetDemo,
+    showToast
+  } = useApp();
+
+  // Declare role flags FIRST before any derived permission checks (prevents TDZ ReferenceError!)
+  const role = currentUser?.role || 'owner';
+  const isOwner = role === 'owner';
+  const isOperator = role === 'operator';
+  const canManagePerms = isOwner || hasPermission(activeSchool, currentUser, 'manage_permissions');
+  const canEditConfig =
+    isOwner
+      ? activeSchool?.config?.allowOwnerEditConfig !== false
+      : isOperator
+      ? activeSchool?.config?.allowOperatorEditConfig !== false
+      : hasPermission(activeSchool, currentUser, 'manage_settings');
+
+  const allRoles = getAllRolesForSchool(activeSchool);
+  const allPermissions = getAllPermissionsForSchool(activeSchool);
+  const gradeOptions = activeSchool?.config?.grades || ['KG', 'Grade 1', 'Grade 2', 'Grade 3'];
+  const subjectOptions = (activeSchool?.config?.customSubjects || []).map((s) => s.name);
+
+  const [tab, setTab] = useState('features'); // 'features' | 'config' | 'campuses' | 'users' | 'rbac' | 'hardware'
   const [scannerTest, setScannerTest] = useState('');
   const [newOwnPw, setNewOwnPw] = useState('');
   const [customRoleTitle, setCustomRoleTitle] = useState('');
@@ -32,27 +77,45 @@ export default function SettingsPage() {
   const [rbacRole, setRbacRole] = useState('teacher');
   const [overrideUser, setOverrideUser] = useState(null);
   const [showTestScanner, setShowTestScanner] = useState(false);
-  const canManagePerms = isOwner || hasPermission(activeSchool, currentUser, 'manage_permissions');
-  const allRoles = getAllRolesForSchool(activeSchool);
-  const allPermissions = getAllPermissionsForSchool(activeSchool);
-
-  const role = currentUser?.role || 'owner';
-  const isFounder = role === 'founder';
-  const isOwner = role === 'owner';
-  const isOperator = role === 'operator';
-
-  const canEditConfig =
-    isFounder ||
-    (isOwner && activeSchool?.config?.allowOwnerEditConfig !== false) ||
-    (isOperator && activeSchool?.config?.allowOperatorEditConfig !== false);
 
   const [cfg, setCfg] = useState(() => ({ ...(activeSchool?.config || {}) }));
   const [newCampus, setNewCampus] = useState({ name: '', code: '', address: '' });
   const [newBank, setNewBank] = useState({ method: 'KBZPay (KPay)', accountName: '', accountNumber: '' });
-  const [newUser, setNewUser] = useState(() => ({ fullName: '', gmail: '', phone: '', loginId: '', password: '', role: (currentUser?.role === 'owner') ? 'operator' : 'teacher' }));
+  const [newUser, setNewUser] = useState(() => ({
+    fullName: '',
+    gmail: '',
+    phone: '',
+    loginId: '',
+    password: '',
+    role: currentUser?.role === 'owner' ? 'operator' : 'teacher',
+    teacherType: 'အတန်းပိုင်ဆရာမ (Homeroom)',
+    assignedGrades: [],
+    assignedSection: 'A',
+    assignedSubject: ''
+  }));
   const [newGradeName, setNewGradeName] = useState('');
 
-  if (!activeSchool) return null;
+  // Keep local config form synced when school changes or data refreshes (prevents overwriting Custom Subjects / RBAC!)
+  useEffect(() => {
+    if (activeSchool?.config) {
+      setCfg({ ...activeSchool.config });
+    }
+  }, [activeSchool?.id, activeSchool?.config]);
+
+  // If permission revoked while viewing RBAC tab, return safely to features tab
+  useEffect(() => {
+    if (tab === 'rbac' && !canManagePerms) {
+      setTab('features');
+    }
+  }, [tab, canManagePerms]);
+
+  if (!activeSchool) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-600">
+        ကျောင်းအချက်အလက် မတွေ့ရှိသေးပါ — အင်တာနက်လိုင်းစစ်ဆေးပြီး ပြန်လည်စမ်းသပ်ပါ။
+      </div>
+    );
+  }
 
   const handleToggleTier = async (featureKey, tierField) => {
     const flags = { ...(activeSchool.featureFlags || {}) };
@@ -62,12 +125,11 @@ export default function SettingsPage() {
       operatorAllowed: false,
       operatorActive: true
     };
-    // Enforce strict 3-tier lock
-    if (!isFounder && !cur.founderEnabled) {
-      showToast('ဤ Function ကို App Founder မှ ပိတ်ထားပါသည်', 'error');
+    if (!cur.founderEnabled) {
+      showToast('ဤ Function ကို သင့် Software Plan တွင် မပါဝင်သေးပါ', 'error');
       return;
     }
-    if (isOperator && (!cur.ownerEnabled || !cur.operatorAllowed)) {
+    if (!isOwner && (!cur.ownerEnabled || !cur.operatorAllowed)) {
       showToast('ဤ Function ကို School Owner မှ ခွင့်မပြုထားပါ', 'error');
       return;
     }
@@ -91,9 +153,19 @@ export default function SettingsPage() {
       showToast('စနစ်အချက်အလက် ပြင်ဆင်ခွင့် ပိတ်ထားပါသည်', 'error');
       return;
     }
+    // Merge onto latest activeSchool.config so customSubjects / rolePermissions / customRoles are never wiped
+    const latest = activeSchool.config || {};
+    const mergedCfg = {
+      ...latest,
+      ...cfg,
+      customSubjects: latest.customSubjects || cfg.customSubjects || [],
+      customRoles: latest.customRoles || cfg.customRoles || [],
+      customPermissionsCatalog: latest.customPermissionsCatalog || cfg.customPermissionsCatalog || [],
+      rolePermissions: latest.rolePermissions || cfg.rolePermissions || {}
+    };
     await updateSchoolRecord(
       activeSchoolId,
-      { config: cfg },
+      { config: mergedCfg },
       currentUser,
       `${role.toUpperCase()} updated school custom configuration`,
       mode
@@ -106,7 +178,7 @@ export default function SettingsPage() {
     e.preventDefault();
     const list = activeSchool.campuses || [];
     if (list.length >= (activeSchool.maxCampuses || 5)) {
-      showToast(`Max Campuses (${activeSchool.maxCampuses}) ပြည့်နေပါပြီ — App Founder ထံ တိုးချဲ့နိုင်ပါသည်`, 'error');
+      showToast(`Max Campuses (${activeSchool.maxCampuses}) ပြည့်နေပါပြီ — Plan တိုးမြှင့်ရန် ဆက်သွယ်ပါ`, 'error');
       return;
     }
     const next = [...list, { id: `campus_${Date.now()}`, ...newCampus }];
@@ -118,8 +190,9 @@ export default function SettingsPage() {
 
   const handleAddBank = async (e) => {
     e.preventDefault();
-    const nextBanks = [...(cfg.bankAccounts || []), { id: `ba_${Date.now()}`, ...newBank }];
-    const nextCfg = { ...cfg, bankAccounts: nextBanks };
+    const latest = activeSchool.config || {};
+    const nextBanks = [...(latest.bankAccounts || []), { id: `ba_${Date.now()}`, ...newBank }];
+    const nextCfg = { ...latest, bankAccounts: nextBanks };
     setCfg(nextCfg);
     await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Added bank account ${newBank.method}`, mode);
     await refreshData();
@@ -129,41 +202,99 @@ export default function SettingsPage() {
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
+    if (!(newUser.gmail.trim() || newUser.phone.trim() || newUser.loginId.trim())) {
+      showToast('Gmail၊ ဖုန်းနံပါတ် သို့မဟုတ် Login Code အနည်းဆုံး တစ်ခု ဖြည့်သွင်းပေးပါ', 'error');
+      return;
+    }
+    if (String(newUser.password || '').trim().length < 6) {
+      showToast('Password သည် အနည်းဆုံး ၆ လုံး ရှိရပါမည်', 'error');
+      return;
+    }
     try {
       await createLinkedUserAccount({
         schoolId: activeSchoolId,
         schoolCode: activeSchool.schoolCode,
-        loginId: newUser.loginId || newUser.gmail || newUser.phone,
-        password: newUser.password,
-        fullName: newUser.fullName,
+        loginId: newUser.loginId.trim() || newUser.phone.trim() || newUser.gmail.trim(),
+        password: newUser.password.trim(),
+        fullName: newUser.fullName.trim(),
         role: newUser.role,
-        gmail: newUser.gmail || '',
-        phone: newUser.phone || '',
+        gmail: newUser.gmail.trim(),
+        phone: newUser.phone.trim(),
+        assignedGrades: newUser.role === 'teacher' ? (newUser.assignedGrades || []) : [],
+        assignedSection: newUser.role === 'teacher' ? (newUser.assignedSection || '') : '',
+        teacherType: newUser.role === 'teacher' ? (newUser.teacherType || '') : '',
+        assignedSubject: newUser.role === 'teacher' ? (newUser.assignedSubject || '') : '',
         mode
       });
       await refreshData();
-      setNewUser({ fullName: '', gmail: '', phone: '', loginId: '', password: '', role: isOwner ? 'operator' : 'teacher' });
+      setNewUser({
+        fullName: '',
+        gmail: '',
+        phone: '',
+        loginId: '',
+        password: '',
+        role: isOwner ? 'operator' : 'teacher',
+        teacherType: 'အတန်းပိုင်ဆရာမ (Homeroom)',
+        assignedGrades: [],
+        assignedSection: 'A',
+        assignedSubject: ''
+      });
       showToast('အကောင့်အသစ် ဖန်တီးပြီးပါပြီ (Gmail / Phone / Code Login ၄ မျိုးလုံးဖြင့် ဝင်နိုင်ပါသည်)');
     } catch (err) {
       showToast(err?.message || 'အကောင့်ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
     }
   };
 
-  const schoolUsers = users.filter((u) => u.schoolId === activeSchoolId);
+  const handleDeleteCustomRole = async (roleObj) => {
+    if (!window.confirm(`Role "${roleObj.label}" ကို ဖျက်မည်လား?`)) return;
+    const latest = activeSchool.config || {};
+    const nextRoles = (latest.customRoles || []).filter((r) => r.id !== roleObj.id);
+    const nextMatrix = { ...(latest.rolePermissions || {}) };
+    delete nextMatrix[roleObj.id];
+    const nextCfg = { ...latest, customRoles: nextRoles, rolePermissions: nextMatrix };
+    await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Deleted custom role ${roleObj.id}`, mode);
+    if (rbacRole === roleObj.id) setRbacRole('teacher');
+    await refreshData();
+    showToast(`Role "${roleObj.label}" ဖျက်ပြီးပါပြီ`);
+  };
+
+  const handleDeleteCustomPermission = async (permObj) => {
+    if (!window.confirm(`လုပ်ပိုင်ခွင့် "${permObj.label}" ကို ဖျက်မည်လား?`)) return;
+    const latest = activeSchool.config || {};
+    const nextCat = (latest.customPermissionsCatalog || []).filter((p) => p.key !== permObj.key);
+    const nextCfg = { ...latest, customPermissionsCatalog: nextCat };
+    await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Deleted custom permission ${permObj.key}`, mode);
+    await refreshData();
+    showToast(`လုပ်ပိုင်ခွင့် "${permObj.label}" ဖျက်ပြီးပါပြီ`);
+  };
+
+  const handleResetRbacRole = async () => {
+    const latest = activeSchool.config || {};
+    const nextMatrix = { ...(latest.rolePermissions || {}) };
+    delete nextMatrix[rbacRole];
+    const nextCfg = { ...latest, rolePermissions: nextMatrix };
+    await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Reset RBAC defaults for ${rbacRole}`, mode);
+    await refreshData();
+    showToast(`${rbacRole} ၏ လုပ်ပိုင်ခွင့်များကို မူလအတိုင်း ပြန်လည်သတ်မှတ်ပြီးပါပြီ`);
+  };
+
+  const schoolUsers = (users || []).filter((u) => u.schoolId === activeSchoolId && u.role !== 'founder');
 
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-extrabold text-slate-900">စနစ်ချိန်ညှိမှုနှင့် 3-Tier Feature Control</h1>
+        <h1 className="text-xl font-extrabold text-slate-900">စနစ်ချိန်ညှိမှု၊ RBAC & 3-Tier Feature Control</h1>
         <p className="text-xs text-slate-500">
-          App Founder ခွင့်ပြုထားသော Function များကို School Owner နှင့် ခွင့်ပြုခံ Operator များမှ အဖွင့်/အပိတ်နှင့် စိတ်ကြိုက်ပြင်ဆင်နိုင်ပါသည်။
+          Software Plan တွင် ပါဝင်သော Function များ၊ ဝန်ထမ်း Role လုပ်ပိုင်ခွင့်များ၊ Grade များနှင့် Backup တို့ကို School Owner နှင့် ခွင့်ပြုခံ Operator များမှ စီမံနိုင်ပါသည်။
         </p>
       </div>
 
       {/* Self-Service Password Change Card */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h4 className="text-xs font-extrabold text-slate-900">🔑 မိမိအကောင့် Password ပြောင်းလဲရန်</h4>
+          <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+            <KeyRound className="w-4 h-4 text-indigo-600" /> မိမိအကောင့် Password ပြောင်းလဲရန်
+          </h4>
           <p className="text-[11px] text-slate-500">{currentUser?.fullName} ({role}) — Password ပြောင်းလျှင် Gmail/Phone/Code အားလုံးတွင် ပြောင်းလဲပါမည်</p>
         </div>
         <div className="flex gap-2 flex-1 min-w-[260px] max-w-md">
@@ -192,14 +323,15 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2">
         {[
-          { id: 'features', label: 'Feature ON/OFF (3-Tier)', icon: Sliders },
-          { id: 'config', label: 'ကျောင်းအချက်အလက် & ဘဏ်အကောင့်', icon: CreditCard },
+          { id: 'features', label: 'Feature ON/OFF', icon: Sliders },
+          { id: 'config', label: 'ကျောင်းအချက်အလက် & Grade/Backup', icon: CreditCard },
           { id: 'campuses', label: 'ကျောင်းခွဲများ (Campuses)', icon: Building2 },
           { id: 'users', label: 'အကောင့်များ & Force-Logout', icon: Lock },
           ...(canManagePerms ? [{ id: 'rbac', label: 'Role & လုပ်ပိုင်ခွင့်များ (RBAC)', icon: Sliders }] : []),
-          { id: 'hardware', label: 'Printer & Scanner စစ်ဆေးရန်', icon: Printer }
+          { id: 'hardware', label: 'Printer, Scanner & Noti စမ်းရန်', icon: Printer }
         ].map((item) => {
           const Icon = item.icon;
           return (
@@ -216,12 +348,12 @@ export default function SettingsPage() {
         })}
       </div>
 
-      {/* TAB 1: 3-TIER FEATURE ON/OFF */}
+      {/* TAB 1: FEATURE ON/OFF (School Level Only — Vendor Locked if Plan excludes module) */}
       {tab === 'features' && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
           <div className="p-4 bg-slate-50 border-b text-xs text-slate-600 flex flex-wrap justify-between gap-2">
             <span>လက်ရှိ Role: <b className="uppercase text-indigo-700">{role}</b></span>
-            <span>Founder Locked OFF ဖြစ်နေသော Module များကို Owner/Operator ဖွင့်မရပါ</span>
+            <span>Plan တွင် ပိတ်ထားသော Module များကို ကျောင်းဘက်မှ ဖွင့်မရပါ</span>
           </div>
           <div className="divide-y divide-slate-100">
             {FEATURE_CATALOG.map((f) => {
@@ -231,8 +363,8 @@ export default function SettingsPage() {
                 operatorAllowed: f.defaultOperatorAllowed,
                 operatorActive: true
               };
-              const lockedByFounder = !st.founderEnabled;
-              const lockedForOp = isOperator && (!st.ownerEnabled || !st.operatorAllowed);
+              const lockedByPlan = !st.founderEnabled;
+              const lockedForOp = !isOwner && (!st.ownerEnabled || !st.operatorAllowed);
               return (
                 <div key={f.key} className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70">
                   <div className="min-w-[220px] flex-1">
@@ -246,23 +378,13 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {lockedByFounder && !isFounder ? (
+                    {lockedByPlan ? (
                       <span className="px-3 py-1.5 rounded-full bg-slate-100 text-slate-500 text-xs font-bold flex items-center gap-1">
-                        <Lock className="w-3 h-3" /> Founder Locked
+                        <Lock className="w-3 h-3" /> Plan Locked
                       </span>
                     ) : (
                       <>
-                        {isFounder && (
-                          <button
-                            onClick={() => handleToggleTier(f.key, 'founderEnabled')}
-                            className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold ${
-                              st.founderEnabled ? 'bg-slate-900 text-amber-400' : 'bg-slate-200 text-slate-600'
-                            }`}
-                          >
-                            Founder: {st.founderEnabled ? 'ON' : 'OFF'}
-                          </button>
-                        )}
-                        {(isFounder || isOwner) && st.founderEnabled && (
+                        {isOwner && (
                           <>
                             <button
                               onClick={() => handleToggleTier(f.key, 'ownerEnabled')}
@@ -284,7 +406,7 @@ export default function SettingsPage() {
                             </button>
                           </>
                         )}
-                        {isOperator && !lockedForOp && (
+                        {!isOwner && !lockedForOp && (
                           <button
                             onClick={() => handleToggleTier(f.key, 'operatorActive')}
                             className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold ${
@@ -309,7 +431,7 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* TAB 2: SCHOOL CONFIG & BANK ACCOUNTS */}
+      {/* TAB 2: SCHOOL CONFIG, CUSTOM GRADES, JSON BACKUP & BANK ACCOUNTS */}
       {tab === 'config' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <form onSubmit={handleSaveConfig} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3.5">
@@ -355,6 +477,7 @@ export default function SettingsPage() {
                 <input type="number" disabled={!canEditConfig} value={cfg.libraryDailyFineMMK ?? 500} onChange={(e) => setCfg({ ...cfg, libraryDailyFineMMK: Number(e.target.value) })} className="mt-1 w-full px-3 py-2 rounded-xl border text-sm" />
               </div>
             </div>
+
             {/* Custom Grade Manager */}
             <div className="pt-3 border-t border-slate-200 space-y-2.5">
               <h4 className="text-xs font-extrabold text-slate-900">🎓 စိတ်ကြိုက် Grade / အတန်းများ စီမံရန် (Custom Grade Manager)</h4>
@@ -362,7 +485,7 @@ export default function SettingsPage() {
                 <input
                   disabled={!canEditConfig}
                   type="text"
-                  placeholder="Grade အသစ် (ဥပမာ- Playgroup / Year 7 / Pre-KG)"
+                  placeholder="Grade အသစ် (ဥပမာ- Playgroup / Grade 12 / Year 7)"
                   value={newGradeName}
                   onChange={(e) => setNewGradeName(e.target.value)}
                   className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-xs"
@@ -436,6 +559,24 @@ export default function SettingsPage() {
                     <p className="font-mono font-bold text-slate-900">{b.accountNumber}</p>
                     <p className="text-slate-500">{b.accountName}</p>
                   </div>
+                  {canEditConfig && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const latest = activeSchool.config || {};
+                        const nextBanks = (latest.bankAccounts || []).filter((x) => x.id !== b.id);
+                        const nextCfg = { ...latest, bankAccounts: nextBanks };
+                        setCfg(nextCfg);
+                        await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Removed bank account ${b.method}`, mode);
+                        await refreshData();
+                        showToast('ဘဏ်အကောင့် ဖယ်ရှားပြီးပါပြီ');
+                      }}
+                      className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
+                      title="ဖယ်ရှားမည်"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -481,12 +622,19 @@ export default function SettingsPage() {
       {tab === 'users' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="bg-white rounded-2xl border p-5 space-y-3">
-            <h3 className="font-extrabold text-sm">ကျောင်းအကောင့်များ (Remote Force-Logout)</h3>
+            <h3 className="font-extrabold text-sm">ကျောင်းအကောင့်များ ({schoolUsers.length})</h3>
             {schoolUsers.map((u) => (
               <div key={u.uid} className="p-3 rounded-xl bg-slate-50 border flex items-center justify-between gap-2 text-xs">
-                <div>
-                  <p className="font-bold text-slate-900">{u.fullName}</p>
-                  <p className="text-slate-500 font-mono">{u.email || '-'} • {u.phone || '-'} • Code: {u.loginId} • <span className="uppercase font-bold text-indigo-700">{u.role}</span> • v{u.sessionVersion || 1}</p>
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-900 truncate">{u.fullName}</p>
+                  <p className="text-slate-500 font-mono truncate">
+                    {u.email || '-'} • {u.phone || '-'} • Code: {u.loginId} • <span className="uppercase font-bold text-indigo-700">{u.role}</span> • v{u.sessionVersion || 1}
+                  </p>
+                  {Array.isArray(u.assignedGrades) && u.assignedGrades.length > 0 && (
+                    <p className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                      အတန်း: {u.assignedGrades.join(', ')}{u.assignedSection ? ` (${u.assignedSection})` : ''}{u.assignedSubject ? ` • ${u.assignedSubject}` : ''}
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {canManagePerms && u.role !== 'owner' && (
@@ -498,22 +646,24 @@ export default function SettingsPage() {
                       လုပ်ပိုင်ခွင့်
                     </button>
                   )}
-                  <button
-                    onClick={async () => {
-                      await forceLogoutUser(u.uid, mode);
-                      await refreshData();
-                      showToast(`${u.fullName} ၏ စက်အားလုံးမှ Remote Force-Logout လုပ်ပြီးပါပြီ`);
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg border border-rose-300 text-rose-700 font-bold flex items-center gap-1 hover:bg-rose-50"
-                  >
-                    <LogOut className="w-3.5 h-3.5" /> Kill
-                  </button>
+                  {(isOwner || u.role !== 'owner') && (
+                    <button
+                      onClick={async () => {
+                        await forceLogoutUser(u.uid, mode);
+                        await refreshData();
+                        showToast(`${u.fullName} ၏ စက်အားလုံးမှ Remote Force-Logout လုပ်ပြီးပါပြီ`);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-rose-300 text-rose-700 font-bold flex items-center gap-1 hover:bg-rose-50"
+                    >
+                      <LogOut className="w-3.5 h-3.5" /> Kill
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
           </div>
 
-          <form onSubmit={handleCreateUser} className="bg-white rounded-2xl border p-5 space-y-3">
+          <form onSubmit={handleCreateUser} className="bg-white rounded-2xl border p-5 space-y-3 h-fit">
             <h3 className="font-extrabold text-sm">ဝန်ထမ်း / Operator / ဆရာ / မိဘ / ကျောင်းသား အကောင့်ဖွင့်ရန် (4-Method Login)</h3>
             <input required placeholder="အမည် (Full Name) *" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} className="w-full px-3 py-2 rounded-xl border text-sm" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -527,6 +677,51 @@ export default function SettingsPage() {
                 <option key={r.id} value={r.id}>{r.label}</option>
               ))}
             </select>
+
+            {newUser.role === 'teacher' && (
+              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                <p className="text-[11px] font-extrabold text-indigo-900">📚 ဆရာ/ဆရာမ သက်ဆိုင်ရာ အတန်း ပူးတွဲသတ်မှတ်ရန်</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select value={newUser.teacherType} onChange={(e) => setNewUser({ ...newUser, teacherType: e.target.value })} className="px-2.5 py-1.5 rounded-lg border bg-white text-xs font-bold">
+                    <option value="အတန်းပိုင်ဆရာမ (Homeroom)">အတန်းပိုင်ဆရာမ (Homeroom)</option>
+                    <option value="ဘာသာရပ်ပြဆရာမ (Subject)">ဘာသာရပ်ပြဆရာမ (Subject)</option>
+                    <option value="အကူဆရာမ (Assistant)">အကူဆရာမ (Assistant)</option>
+                  </select>
+                  <input placeholder="Section (ဥပမာ- A, B)" value={newUser.assignedSection || ''} onChange={(e) => setNewUser({ ...newUser, assignedSection: e.target.value })} className="px-2.5 py-1.5 rounded-lg border bg-white text-xs" />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {gradeOptions.map((g) => {
+                    const selected = (newUser.assignedGrades || []).includes(g);
+                    return (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => {
+                          const cur = newUser.assignedGrades || [];
+                          setNewUser({ ...newUser, assignedGrades: selected ? cur.filter((x) => x !== g) : [...cur, g] });
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                          selected ? 'bg-indigo-700 text-white border-indigo-700' : 'bg-white text-slate-700 border-slate-300'
+                        }`}
+                      >
+                        {selected ? '✓ ' : '+ '}{g}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  list="settings-subjects-list"
+                  placeholder="သင်ကြားသည့် ဘာသာရပ် (Optional)"
+                  value={newUser.assignedSubject || ''}
+                  onChange={(e) => setNewUser({ ...newUser, assignedSubject: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs"
+                />
+                <datalist id="settings-subjects-list">
+                  {subjectOptions.map((name) => <option key={name} value={name} />)}
+                </datalist>
+              </div>
+            )}
+
             <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-100 text-[11px] text-indigo-900">
               <b>လုပ်ပိုင်ခွင့်များ:</b>{' '}
               {allPermissions.filter((p) => getRolePermissionState(activeSchool, newUser.role, p.key)).map((p) => p.label.split('(')[0].trim()).join(' • ') || 'Basic Access'}
@@ -543,7 +738,7 @@ export default function SettingsPage() {
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Add Custom Role */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
               <h3 className="text-xs font-extrabold text-slate-900">➕ ဝန်ထမ်း Role အသစ် ထပ်တိုးရန် (Custom Role)</h3>
               <div className="grid grid-cols-2 gap-2">
                 <input placeholder="Role ID (ဥပမာ- librarian)" value={customRoleId} onChange={(e) => setCustomRoleId(e.target.value)} className="px-3 py-2 border rounded-xl text-xs font-mono" />
@@ -555,13 +750,17 @@ export default function SettingsPage() {
                   const id = customRoleId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
                   const label = customRoleTitle.trim();
                   if (!id || !label) return showToast('Role ID နှင့် အမည် နှစ်ခုလုံး ဖြည့်ပါ', 'error');
-                  if (allRoles.some((r) => r.id === id)) return showToast('ဤ Role ID ရှိပြီးသား ဖြစ်ပါသည်', 'error');
-                  const nextRoles = [...(activeSchool?.config?.customRoles || []), { id, label, level: 4, isCustom: true }];
-                  const nextCfg = { ...(activeSchool?.config || {}), customRoles: nextRoles };
+                  if (id === 'founder' || id === 'owner' || allRoles.some((r) => r.id === id)) {
+                    return showToast('ဤ Role ID ကို သုံးမရပါ (သို့မဟုတ် ရှိပြီးသား ဖြစ်ပါသည်)', 'error');
+                  }
+                  const latest = activeSchool?.config || {};
+                  const nextRoles = [...(latest.customRoles || []), { id, label, level: 4, isCustom: true }];
+                  const nextCfg = { ...latest, customRoles: nextRoles };
                   await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Added custom role ${id}`, mode);
                   setCfg(nextCfg);
                   setRbacRole(id);
-                  setCustomRoleId(''); setCustomRoleTitle('');
+                  setCustomRoleId('');
+                  setCustomRoleTitle('');
                   await refreshData();
                   showToast(`Role "${label}" ထပ်တိုးပြီးပါပြီ`);
                 }}
@@ -569,10 +768,20 @@ export default function SettingsPage() {
               >
                 + Role အသစ် ထည့်မည်
               </button>
+              {(activeSchool?.config?.customRoles || []).length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t">
+                  {(activeSchool.config.customRoles || []).map((r) => (
+                    <span key={r.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold">
+                      {r.label}
+                      <button type="button" onClick={() => handleDeleteCustomRole(r)} className="text-rose-600 font-extrabold" title="ဖျက်မည်">×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Add Custom Permission */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
               <h3 className="text-xs font-extrabold text-slate-900">➕ လုပ်ပိုင်ခွင့်အသစ် ထပ်တိုးရန် (Custom Permission)</h3>
               <div className="grid grid-cols-2 gap-2">
                 <input placeholder="Key (ဥပမာ- lab_inventory)" value={customPermKey} onChange={(e) => setCustomPermKey(e.target.value)} className="px-3 py-2 border rounded-xl text-xs font-mono" />
@@ -585,11 +794,13 @@ export default function SettingsPage() {
                   const label = customPermLabel.trim();
                   if (!key || !label) return showToast('Key နှင့် ဖော်ပြချက် ဖြည့်ပါ', 'error');
                   if (allPermissions.some((p) => p.key === key)) return showToast('ဤ Permission Key ရှိပြီးသား ဖြစ်ပါသည်', 'error');
-                  const nextCat = [...(activeSchool?.config?.customPermissionsCatalog || []), { key, label, group: 'Custom' }];
-                  const nextCfg = { ...(activeSchool?.config || {}), customPermissionsCatalog: nextCat };
+                  const latest = activeSchool?.config || {};
+                  const nextCat = [...(latest.customPermissionsCatalog || []), { key, label, group: 'Custom', isCustom: true }];
+                  const nextCfg = { ...latest, customPermissionsCatalog: nextCat };
                   await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Added custom permission ${key}`, mode);
                   setCfg(nextCfg);
-                  setCustomPermKey(''); setCustomPermLabel('');
+                  setCustomPermKey('');
+                  setCustomPermLabel('');
                   await refreshData();
                   showToast(`လုပ်ပိုင်ခွင့် "${label}" ထပ်တိုးပြီးပါပြီ`);
                 }}
@@ -597,6 +808,16 @@ export default function SettingsPage() {
               >
                 + Permission အသစ် ထည့်မည်
               </button>
+              {(activeSchool?.config?.customPermissionsCatalog || []).length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t">
+                  {(activeSchool.config.customPermissionsCatalog || []).map((p) => (
+                    <span key={p.key} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                      {p.label}
+                      <button type="button" onClick={() => handleDeleteCustomPermission(p)} className="text-rose-600 font-extrabold" title="ဖျက်မည်">×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -607,11 +828,22 @@ export default function SettingsPage() {
                 <h3 className="text-sm font-extrabold text-slate-900">Role အလိုက် လုပ်ပိုင်ခွင့် အဖွင့် / အပိတ် ထိန်းချုပ်ခန်း</h3>
                 <p className="text-[11px] text-slate-500">Owner သည် အမြဲ Full Access ဖြစ်ပြီး Safeguarding Vault ကို Owner တစ်ဦးတည်းသာ ခွင့်ပြုထားပါသည်။</p>
               </div>
-              <select value={rbacRole} onChange={(e) => setRbacRole(e.target.value)} className="px-3 py-2 rounded-xl border border-indigo-300 text-xs font-extrabold bg-indigo-50 text-indigo-900">
-                {allRoles.map((r) => (
-                  <option key={r.id} value={r.id}>{r.label}</option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <select value={rbacRole} onChange={(e) => setRbacRole(e.target.value)} className="px-3 py-2 rounded-xl border border-indigo-300 text-xs font-extrabold bg-indigo-50 text-indigo-900">
+                  {allRoles.map((r) => (
+                    <option key={r.id} value={r.id}>{r.label}</option>
+                  ))}
+                </select>
+                {DEFAULT_ROLE_PERMISSIONS[rbacRole] && (isOwner || rbacRole !== 'operator') && (
+                  <button
+                    type="button"
+                    onClick={handleResetRbacRole}
+                    className="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Reset မူလ
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -624,13 +856,14 @@ export default function SettingsPage() {
                     type="button"
                     disabled={locked}
                     onClick={async () => {
-                      const prevMatrix = activeSchool?.config?.rolePermissions || {};
+                      const latest = activeSchool?.config || {};
+                      const prevMatrix = latest.rolePermissions || {};
                       const prevRoleMap = prevMatrix[rbacRole] || {};
                       const nextMatrix = {
                         ...prevMatrix,
                         [rbacRole]: { ...prevRoleMap, [perm.key]: !enabled }
                       };
-                      const nextCfg = { ...(activeSchool?.config || {}), rolePermissions: nextMatrix };
+                      const nextCfg = { ...latest, rolePermissions: nextMatrix };
                       await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Set ${rbacRole}.${perm.key} = ${!enabled}`, mode);
                       setCfg(nextCfg);
                       await refreshData();
@@ -663,8 +896,8 @@ export default function SettingsPage() {
       {tab === 'hardware' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="bg-white rounded-2xl border p-5 space-y-3">
-            <h3 className="font-extrabold text-sm">Thermal Printer Test (58mm / 80mm / RawBT)</h3>
-            <p className="text-xs text-slate-500">Android RawBT App သို့မဟုတ် Browser AirPrint/Thermal Printer စမ်းသပ်ရန်</p>
+            <h3 className="font-extrabold text-sm">Thermal Printer & Notification Test</h3>
+            <p className="text-xs text-slate-500">Android RawBT App၊ Print/PDF Preview နှင့် Status-Bar Notification စမ်းသပ်ရန်</p>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -673,9 +906,9 @@ export default function SettingsPage() {
                   if (res.ok) showToast('အပေါ်ဘား Notification စမ်းသပ်ပို့ပြီးပါပြီ');
                   else showToast('Notification ခွင့်ပြုချက် ဖွင့်ပေးပါ (Settings → Notifications)', 'error');
                 }}
-                className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5"
               >
-                🔔 Notification စမ်းမည်
+                <BellRing className="w-4 h-4" /> Notification စမ်းမည်
               </button>
               <button
                 onClick={() => triggerRawBtTestPrint(activeSchool.name)}
@@ -691,7 +924,7 @@ export default function SettingsPage() {
                 })}
                 className="px-4 py-2.5 rounded-xl border text-xs font-bold"
               >
-                Browser / AirPrint Test
+                Print / PDF Test
               </button>
             </div>
             {mode === 'demo' && (
@@ -709,7 +942,9 @@ export default function SettingsPage() {
           <div className="bg-white rounded-2xl border p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-extrabold text-sm">Barcode Scanner Diagnostics</h3>
-              <button type="button" onClick={() => setShowTestScanner(true)} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">📷 Camera Scan စမ်းမည်</button>
+              <button type="button" onClick={() => setShowTestScanner(true)} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1">
+                <Camera className="w-3.5 h-3.5" /> Camera Scan စမ်းမည်
+              </button>
             </div>
             <input
               value={scannerTest}
@@ -726,6 +961,7 @@ export default function SettingsPage() {
           </div>
         </div>
       )}
+
       {/* Per-User Custom Permission Override Modal */}
       <Modal open={Boolean(overrideUser)} onClose={() => setOverrideUser(null)} title={`တစ်ဦးချင်း လုပ်ပိုင်ခွင့် — ${overrideUser?.fullName || ''}`} maxWidth="max-w-2xl">
         {overrideUser && (
