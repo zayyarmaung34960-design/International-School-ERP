@@ -12,7 +12,8 @@ import {
   where,
   serverTimestamp,
   increment,
-  arrayUnion
+  arrayUnion,
+  runTransaction
 } from 'firebase/firestore';
 import {
   GoogleAuthProvider,
@@ -25,7 +26,8 @@ import {
 } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
-import { auth, db, googleProvider, isFirebaseConfigured, getSecondaryAuth } from '../firebase';
+import { httpsCallable } from 'firebase/functions';
+import { auth, db, googleProvider, functions, isFirebaseConfigured, getSecondaryAuth } from '../firebase';
 import { createInitialDemoState } from '../data/demoSeed';
 import { buildDefaultFeatureFlags, DEFAULT_SCHOOL_CONFIG } from '../config/features';
 import {
@@ -38,7 +40,8 @@ import {
   normalizeInvoice,
   normalizePayment,
   CURRENT_SCHEMA_VERSION,
-  getLocalDateStr
+  getLocalDateStr,
+  getLocalMonthStr
 } from '../utils/guardrails';
 
 const DEMO_STORAGE_KEY = 'international_school_erp_demo_v3';
@@ -208,6 +211,36 @@ export function normalizeLoginIdentifier(schoolCode, loginId) {
   };
 }
 
+export function mapAuthError(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  if (code === 'auth/requires-recent-login') {
+    return 'လုံခြုံရေးအရ Password ပြောင်းရန် အကောင့်မှ ပြန်ထွက် (Logout) ပြီးမှ ပြန်ဝင် (Login) ၍ ထပ်မံပြောင်းလဲပေးပါ။';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Password အားနည်းနေပါသည် — အနည်းဆုံး ၆ လုံးနှင့်အထက် (ဂဏန်း+အက္ခရာ) ထည့်သွင်းပါ။';
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+    return 'Gmail / ဖုန်းနံပါတ် / Login Code သို့မဟုတ် Password မှားနေပါသည်။';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'အကြိမ်ကြိမ် မှားယွင်းဝင်ရောက်မှု များနေပါသည် — ခေတ္တစောင့်ပြီးမှ ပြန်လည်စမ်းကြည့်ပါ။';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'အင်တာနက်လိုင်း သို့မဟုတ် Firebase Auth ဆာဗာနှင့် ချိတ်ဆက်မရပါ — လိုင်းပြန်စစ်ပါ။';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Gmail / Email ပုံစံ မမှန်ကန်ပါ — မှန်ကန်စွာ ပြန်ရိုက်ပါ။';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'ဤ Gmail သို့မဟုတ် ဖုန်းနံပါတ်ဖြင့် အကောင့် ရှိပြီးသား ဖြစ်နေပါသည်။';
+  }
+  if (code === 'auth/user-disabled') {
+    return 'ဤအကောင့်ကို စီမံခန့်ခွဲသူမှ ယာယီပိတ်ထားပါသည်။';
+  }
+  return msg || 'Authentication အမှားတစ်ခု ဖြစ်ပွားပါသည်။';
+}
+
 export async function loginWithGoogleLive() {
   if (!isFirebaseConfigured() || !auth) throw new Error('Firebase is not configured yet.');
   let res;
@@ -288,10 +321,8 @@ export async function loginWithIdPasswordLive(schoolCode, loginId, password) {
     if (info.kind === 'phone' && targetAuthEmail === info.email) {
       const sc = String(schoolCode || 'erp').trim().toLowerCase();
       res = await signInWithEmailAndPassword(auth, `${info.phone}.${sc}@internationalschool.erp`, password);
-    } else if (err?.code === 'auth/invalid-credential' || err?.code === 'auth/user-not-found' || err?.code === 'auth/wrong-password') {
-      throw new Error('Gmail / ဖုန်းနံပါတ် / Login Code သို့မဟုတ် Password မှားနေပါသည်။');
     } else {
-      throw err;
+      throw new Error(mapAuthError(err));
     }
   }
   const snap = await getDoc(doc(db, 'users', res.user.uid));
@@ -377,10 +408,11 @@ export async function createLinkedUserAccount({
       const cred = await createUserWithEmailAndPassword(secAuth, authEmail, pw);
       uid = cred.user.uid;
     } catch (err) {
-      if (err?.code === 'auth/email-already-in-use') {
-        throw new Error(`ဤ Gmail / ဖုန်းနံပါတ် (${authEmail}) ဖြင့် အကောင့် ရှိပြီးသား ဖြစ်နေပါသည်။`);
-      }
-      throw err;
+      throw new Error(
+        err?.code === 'auth/email-already-in-use'
+          ? `ဤ Gmail / ဖုန်းနံပါတ် (${authEmail}) ဖြင့် အကောင့် ရှိပြီးသား ဖြစ်နေပါသည်။`
+          : mapAuthError(err)
+      );
     }
     const profile = {
       uid,
@@ -498,12 +530,32 @@ export async function deleteOwnerUserAccount(targetUid, schoolCode, targetUser, 
     for (const ak of aliasKeys) {
       try { await deleteDoc(doc(db, 'login_aliases', ak)); } catch {}
     }
-    await deleteDoc(doc(db, 'users', targetUid));
-    return;
+    let authDeleted = false;
+    // Try optional Firebase Admin Cloud Function (removes Auth Gmail too when Blaze Functions deployed)
+    if (functions) {
+      try {
+        const fn = httpsCallable(functions, 'adminDeleteOwnerAccount');
+        const res = await fn({ targetUid });
+        if (res?.data?.authDeleted) authDeleted = true;
+      } catch {
+        // Cloud Function not deployed (Spark Plan) — fall back to Firestore profile deletion
+      }
+    }
+    if (!authDeleted) {
+      await deleteDoc(doc(db, 'users', targetUid));
+    }
+    return {
+      ok: true,
+      authDeleted,
+      note: authDeleted
+        ? 'Firestore Profile နှင့် Firebase Auth Gmail နှစ်ခုလုံးကို ဖျက်သိမ်းပြီးပါပြီ။'
+        : 'Firestore Profile နှင့် Login Alias များ ဖျက်ပြီးပါပြီ (Auth Gmail ကို အသစ်ပြန်သုံးလိုပါက Firebase Console → Authentication မှ ဖျက်ပေးပါ)။'
+    };
   }
   const state = loadDemoDB();
   state.users = state.users.filter((u) => u.uid !== targetUid);
   saveDemoDB(state);
+  return { ok: true, authDeleted: true, note: 'Demo Owner account deleted.' };
 }
 
 export async function appendPlatformLog({ action, actorName, summary }, mode = 'demo') {
@@ -960,49 +1012,58 @@ export async function reviewPaymentProof(schoolId, payment, decision, rejectionR
   const nextStatus = isApproved ? 'verified' : 'rejected';
 
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    await updateDoc(doc(db, 'schools', schoolId, 'payments', payment.id), {
-      status: nextStatus,
-      verifiedBy: actor?.fullName || 'Admin',
-      verifiedAt: nowIso,
-      rejectionReason: isApproved ? '' : rejectionReason || 'Transfer details did not match'
-    });
+    const payRef = doc(db, 'schools', schoolId, 'payments', payment.id);
+    const invRef = payment.invoiceId ? doc(db, 'schools', schoolId, 'invoices', payment.invoiceId) : null;
+    const ledId = generateSafeCode('LED');
+    const ym = getLocalMonthStr();
 
-    if (payment.invoiceId) {
-      const invRef = doc(db, 'schools', schoolId, 'invoices', payment.invoiceId);
-      const invSnap = await getDoc(invRef);
-      if (invSnap.exists()) {
+    await runTransaction(db, async (tx) => {
+      // ALL reads first (strict Firestore transaction rule)
+      const paySnap = await tx.get(payRef);
+      if (!paySnap.exists()) throw new Error('ငွေလွှဲမှတ်တမ်း မတွေ့ရှိပါ။');
+      if (paySnap.data().status !== 'pending_verification') {
+        throw new Error('ဤငွေလွှဲပြေစာကို အခြား Admin တစ်ဦးမှ စစ်ဆေးအတည်ပြု/ငြင်းပယ်ပြီးသား ဖြစ်နေပါသည်။');
+      }
+      const invSnap = invRef ? await tx.get(invRef) : null;
+
+      // ALL writes after reads
+      tx.update(payRef, {
+        status: nextStatus,
+        verifiedBy: actor?.fullName || 'Admin',
+        verifiedAt: nowIso,
+        rejectionReason: isApproved ? '' : rejectionReason || 'Transfer details did not match'
+      });
+
+      if (invSnap && invSnap.exists()) {
         const inv = normalizeInvoice({ id: invSnap.id, ...invSnap.data() });
         const newPaid = isApproved ? inv.paidMMK + safeInt(payment.amountMMK) : inv.paidMMK;
         const newBalance = Math.max(0, inv.totalMMK - newPaid);
         const invStatus = newPaid >= inv.totalMMK ? 'verified' : newPaid > 0 ? 'partial' : 'unpaid';
-        await updateDoc(invRef, { paidMMK: newPaid, balanceMMK: newBalance, status: invStatus });
+        tx.update(invRef, { paidMMK: newPaid, balanceMMK: newBalance, status: invStatus });
       }
-    }
 
-    if (isApproved) {
-      const ledId = generateSafeCode('LED');
-      await setDoc(doc(db, 'schools', schoolId, 'ledger', ledId), {
-        id: ledId,
-        entryNo: ledId,
-        campusId: payment.campusId,
-        type: 'income',
-        category: 'Tuition Fee',
-        description: `${payment.targetLabel} — ${payment.method}${payment.last5Digits ? ` (Ref *****${payment.last5Digits})` : ''}`,
-        amountMMK: safeInt(payment.amountMMK),
-        method: payment.method,
-        refId: payment.id,
-        actorName: actor?.fullName || 'Admin',
-        createdAt: nowIso,
-        createdAtServer: serverTimestamp()
-      });
-
-      const ym = nowIso.slice(0, 7);
-      await setDoc(
-        doc(db, 'schools', schoolId, 'monthly_stats', `${ym}_${payment.campusId}`),
-        { month: ym, campusId: payment.campusId, incomeMMK: increment(safeInt(payment.amountMMK)), updatedAtServer: serverTimestamp() },
-        { merge: true }
-      );
-    }
+      if (isApproved) {
+        tx.set(doc(db, 'schools', schoolId, 'ledger', ledId), {
+          id: ledId,
+          entryNo: ledId,
+          campusId: payment.campusId,
+          type: 'income',
+          category: 'Tuition Fee',
+          description: `${payment.targetLabel} — ${payment.method}${payment.last5Digits ? ` (Ref *****${payment.last5Digits})` : ''}`,
+          amountMMK: safeInt(payment.amountMMK),
+          method: payment.method,
+          refId: payment.id,
+          actorName: actor?.fullName || 'Admin',
+          createdAt: nowIso,
+          createdAtServer: serverTimestamp()
+        });
+        tx.set(
+          doc(db, 'schools', schoolId, 'monthly_stats', `${ym}_${payment.campusId}`),
+          { month: ym, campusId: payment.campusId, incomeMMK: increment(safeInt(payment.amountMMK)), updatedAtServer: serverTimestamp() },
+          { merge: true }
+        );
+      }
+    });
   } else {
     const state = loadDemoDB();
     const bucket = ensureSchoolBucket(state, schoolId);
@@ -1318,8 +1379,12 @@ export async function changeOwnPasswordLive(newPassword) {
   const pw = String(newPassword || '').trim();
   if (pw.length < 6) throw new Error('Password သည် အနည်းဆုံး ၆ လုံး ရှိရပါမည်။');
   if (isFirebaseConfigured() && auth?.currentUser) {
-    await updatePassword(auth.currentUser, pw);
-    return { ok: true, mode: 'live' };
+    try {
+      await updatePassword(auth.currentUser, pw);
+      return { ok: true, mode: 'live' };
+    } catch (err) {
+      throw new Error(mapAuthError(err));
+    }
   }
   return { ok: true, mode: 'demo' };
 }
@@ -1458,4 +1523,102 @@ export async function fetchHandoverBatchesForDate(schoolId, dateStr, mode = 'dem
   }
   const state = loadDemoDB();
   return (ensureSchoolBucket(state, schoolId).handoverBatches || []).filter((b) => b.date === dateStr);
+}
+
+/**
+ * Legacy Data Repair / Migration Helper (Safe & Idempotent):
+ * - Backfills missing login_aliases for pre-v13 users so Gmail / Phone / Code login all work on same UID
+ * - Backfills missing staff.userId links by matching phone / email / fullName
+ * - Backfills missing createdAt ISO strings on legacy notifications so orderBy('createdAt', 'desc') never hides them
+ */
+export async function repairLegacySchoolData(schoolId, schoolCode, mode = 'demo') {
+  const result = { aliasesWritten: 0, staffLinked: 0, notifsFixed: 0, errors: [] };
+  if (!schoolId) return result;
+
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    // 1. Backfill login_aliases for all same-school users
+    let schoolUsers = [];
+    try {
+      const uSnap = await getDocs(query(collection(db, 'users'), where('schoolId', '==', schoolId), limit(300)));
+      schoolUsers = uSnap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+      for (const u of schoolUsers) {
+        const authEmail = u.authEmail || u.email || normalizeLoginIdentifier(schoolCode || u.schoolCode, u.loginId || u.phone || '').email;
+        const keys = makeAliasKeys({
+          schoolCode: schoolCode || u.schoolCode,
+          gmail: u.email,
+          phone: u.phone,
+          loginCode: u.loginId
+        });
+        for (const ak of keys) {
+          try {
+            await setDoc(doc(db, 'login_aliases', ak), {
+              authEmail,
+              uid: u.uid,
+              role: u.role,
+              schoolId,
+              updatedAt: serverTimestamp()
+            }, { merge: true });
+            result.aliasesWritten += 1;
+          } catch (e) {
+            result.errors.push(`alias ${ak}: ${e?.message || 'err'}`);
+          }
+        }
+      }
+    } catch (e) {
+      result.errors.push(`users: ${e?.message || 'err'}`);
+    }
+
+    // 2. Link legacy staff docs missing userId
+    try {
+      const sSnap = await getDocs(query(collection(db, 'schools', schoolId, 'staff'), limit(200)));
+      for (const d of sSnap.docs) {
+        const st = d.data();
+        if (st.userId) continue;
+        const stPhone = String(st.phone || '').replace(/[\s\-+()]/g, '');
+        const match = schoolUsers.find((u) => {
+          const uPhone = String(u.phone || '').replace(/[\s\-+()]/g, '');
+          return (stPhone && uPhone && stPhone === uPhone) ||
+            (st.fullName && u.fullName && normalizeMyanmarText(st.fullName) === normalizeMyanmarText(u.fullName));
+        });
+        if (match) {
+          await updateDoc(d.ref, { userId: match.uid });
+          result.staffLinked += 1;
+        }
+      }
+    } catch (e) {
+      result.errors.push(`staff: ${e?.message || 'err'}`);
+    }
+
+    // 3. Backfill missing createdAt on legacy notifications
+    try {
+      const nSnap = await getDocs(query(collection(db, 'schools', schoolId, 'notifications'), limit(100)));
+      for (const d of nSnap.docs) {
+        const n = d.data();
+        if (!n.createdAt) {
+          const fallbackIso = n.createdAtServer?.toDate?.()?.toISOString?.() || new Date().toISOString();
+          await updateDoc(d.ref, { createdAt: fallbackIso });
+          result.notifsFixed += 1;
+        }
+      }
+    } catch (e) {
+      result.errors.push(`notifications: ${e?.message || 'err'}`);
+    }
+    return result;
+  }
+
+  // Demo mode repair
+  const state = loadDemoDB();
+  const bucket = ensureSchoolBucket(state, schoolId);
+  const schoolUsers = (state.users || []).filter((u) => u.schoolId === schoolId);
+  result.aliasesWritten = schoolUsers.length;
+  for (const st of bucket.staff || []) {
+    if (st.userId) continue;
+    const match = schoolUsers.find((u) => u.fullName === st.fullName || (st.phone && u.phone === st.phone));
+    if (match) { st.userId = match.uid; result.staffLinked += 1; }
+  }
+  for (const n of bucket.notifications || []) {
+    if (!n.createdAt) { n.createdAt = new Date().toISOString(); result.notifsFixed += 1; }
+  }
+  saveDemoDB(state);
+  return result;
 }

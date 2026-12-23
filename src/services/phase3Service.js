@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, getDocs, query, runTransaction, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../firebase';
 import {
   loadDemoDB,
@@ -179,38 +179,47 @@ export async function decideMakerCheckerRequest(schoolId, req, decision, decisio
   const nextStatus = isApprove ? 'approved' : 'rejected';
 
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    await updateDoc(doc(db, 'schools', schoolId, 'maker_checker_requests', req.id), {
-      status: nextStatus,
-      checkerName: actor?.fullName || 'Owner',
-      decisionNote: decisionNote || '',
-      decidedAt: nowIso
-    });
-    if (isApprove && req.invoiceId) {
-      if (req.type === 'invoice_void') {
-        await updateDoc(doc(db, 'schools', schoolId, 'invoices', req.invoiceId), { status: 'voided', balanceMMK: 0 });
-      } else {
-        const invRef = doc(db, 'schools', schoolId, 'invoices', req.invoiceId);
-        const invSnap = await getDoc(invRef);
-        if (invSnap.exists()) {
-          const inv = invSnap.data();
-          const nextDisc = safeInt(inv.discountMMK) + safeInt(req.amountMMK);
-          const nextTotal = Math.max(0, safeInt(inv.totalMMK) - safeInt(req.amountMMK));
-          const nextBal = Math.max(0, nextTotal - safeInt(inv.paidMMK));
-          await updateDoc(invRef, {
-            discountMMK: nextDisc,
-            totalMMK: nextTotal,
-            balanceMMK: nextBal,
-            status: nextBal === 0 ? 'verified' : inv.status
+    await runTransaction(db, async (tx) => {
+      const reqRef = doc(db, 'schools', schoolId, 'maker_checker_requests', req.id);
+      const invRef = req.invoiceId ? doc(db, 'schools', schoolId, 'invoices', req.invoiceId) : null;
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) throw new Error('တောင်းဆိုချက် ရှာမတွေ့ပါ။');
+      if (reqSnap.data().status !== 'pending_checker') {
+        throw new Error('ဤတောင်းဆိုချက်ကို ဆုံးဖြတ်ပြီးသား ဖြစ်နေပါသည်။');
+      }
+      const invSnap = isApprove && invRef ? await tx.get(invRef) : null;
+
+      tx.update(reqRef, {
+        status: nextStatus,
+        checkerName: actor?.fullName || 'Owner',
+        decisionNote: decisionNote || '',
+        decidedAt: nowIso
+      });
+      if (isApprove && invRef) {
+        if (req.type === 'invoice_void') {
+          if (invSnap && invSnap.exists()) tx.update(invRef, { status: 'voided', balanceMMK: 0 });
+        } else {
+          if (invSnap && invSnap.exists()) {
+            const inv = invSnap.data();
+            const nextDisc = safeInt(inv.discountMMK) + safeInt(req.amountMMK);
+            const nextTotal = Math.max(0, safeInt(inv.totalMMK) - safeInt(req.amountMMK));
+            const nextBal = Math.max(0, nextTotal - safeInt(inv.paidMMK));
+            tx.update(invRef, {
+              discountMMK: nextDisc,
+              totalMMK: nextTotal,
+              balanceMMK: nextBal,
+              status: nextBal === 0 ? 'verified' : inv.status
+            });
+          }
+          const ledId = generateSafeCode('LED');
+          tx.set(doc(db, 'schools', schoolId, 'ledger', ledId), {
+            id: ledId, entryNo: ledId, campusId: req.campusId, type: 'expense', category: 'Fee Waiver / Credit Note',
+            description: `${req.requestNo} — ${req.studentName}: ${req.reason}`, amountMMK: safeInt(req.amountMMK),
+            method: 'Credit Note', refId: req.id, actorName: actor?.fullName || 'Owner', createdAt: nowIso, createdAtServer: serverTimestamp()
           });
         }
-        const ledId = generateSafeCode('LED');
-        await setDoc(doc(db, 'schools', schoolId, 'ledger', ledId), {
-          id: ledId, entryNo: ledId, campusId: req.campusId, type: 'expense', category: 'Fee Waiver / Credit Note',
-          description: `${req.requestNo} — ${req.studentName}: ${req.reason}`, amountMMK: safeInt(req.amountMMK),
-          method: 'Credit Note', refId: req.id, actorName: actor?.fullName || 'Owner', createdAt: nowIso, createdAtServer: serverTimestamp()
-        });
       }
-    }
+    });
   } else {
     const state = loadDemoDB();
     const bucket = ensureSchoolBucket(state, schoolId);

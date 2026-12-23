@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, increment, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../firebase';
 import {
   loadDemoDB,
@@ -94,11 +94,23 @@ export async function checkoutUniformSale(schoolId, { campusId, studentId, stude
   };
 
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    await setDoc(doc(db, 'schools', schoolId, 'uniform_sales', sale.id), { ...sale, createdAtServer: serverTimestamp() });
-    await setDoc(doc(db, 'schools', schoolId, 'ledger', ledId), { ...ledgerEntry, createdAtServer: serverTimestamp() });
-    for (const it of sale.items) {
-      await updateDoc(doc(db, 'schools', schoolId, 'uniform_items', it.itemId), { stock: increment(-it.qty) });
-    }
+    await runTransaction(db, async (tx) => {
+      const itemRefs = sale.items.map((it) => doc(db, 'schools', schoolId, 'uniform_items', it.itemId));
+      const snaps = await Promise.all(itemRefs.map((r) => tx.get(r)));
+      for (let i = 0; i < sale.items.length; i++) {
+        const it = sale.items[i];
+        const s = snaps[i];
+        if (!s.exists()) throw new Error(`ပစ္စည်း "${it.name}" ရှာမတွေ့ပါ။`);
+        const curStock = safeInt(s.data().stock, 0);
+        if (curStock < it.qty) throw new Error(`"${it.name}" လက်ကျန် (${curStock}) မလုံလောက်ပါ။`);
+      }
+      tx.set(doc(db, 'schools', schoolId, 'uniform_sales', sale.id), { ...sale, createdAtServer: serverTimestamp() });
+      tx.set(doc(db, 'schools', schoolId, 'ledger', ledId), { ...ledgerEntry, createdAtServer: serverTimestamp() });
+      for (let i = 0; i < sale.items.length; i++) {
+        const curStock = safeInt(snaps[i].data().stock, 0);
+        tx.update(itemRefs[i], { stock: curStock - sale.items[i].qty });
+      }
+    });
   } else {
     const state = loadDemoDB();
     const bucket = ensureSchoolBucket(state, schoolId);
@@ -399,17 +411,27 @@ export async function topUpCanteenWallet(schoolId, { student, amountMMK, method 
     createdAt: nowIso
   };
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    await setDoc(doc(db, 'schools', schoolId, 'canteen_txns', txnId), { ...txn, createdAtServer: serverTimestamp() });
-    await setDoc(doc(db, 'schools', schoolId, 'ledger', ledId), { ...ledgerEntry, createdAtServer: serverTimestamp() });
-    await setDoc(doc(db, 'schools', schoolId, 'canteen_wallets', student.id), {
-      studentId: student.id,
-      studentName: student.fullName,
-      studentCode: student.studentCode,
-      campusId: student.campusId,
-      balanceMMK: increment(amt),
-      ...(dailyLimitMMK ? { dailyLimitMMK: safeInt(dailyLimitMMK) } : {}),
-      updatedAtServer: serverTimestamp()
-    }, { merge: true });
+    await runTransaction(db, async (tx) => {
+      const wRef = doc(db, 'schools', schoolId, 'canteen_wallets', student.id);
+      const wSnap = await tx.get(wRef);
+      const prevBal = wSnap.exists() ? safeInt(wSnap.data().balanceMMK) : 0;
+      const prevLim = wSnap.exists() ? safeInt(wSnap.data().dailyLimitMMK, 10000) : 10000;
+      const prevSpent = wSnap.exists() ? safeInt(wSnap.data().spentTodayMMK) : 0;
+      const prevDate = wSnap.exists() ? (wSnap.data().lastSpendDate || '') : '';
+      tx.set(doc(db, 'schools', schoolId, 'canteen_txns', txnId), { ...txn, createdAtServer: serverTimestamp() });
+      tx.set(doc(db, 'schools', schoolId, 'ledger', ledId), { ...ledgerEntry, createdAtServer: serverTimestamp() });
+      tx.set(wRef, {
+        studentId: student.id,
+        studentName: student.fullName,
+        studentCode: student.studentCode,
+        campusId: student.campusId,
+        balanceMMK: prevBal + amt,
+        dailyLimitMMK: dailyLimitMMK ? safeInt(dailyLimitMMK) : prevLim,
+        spentTodayMMK: prevSpent,
+        lastSpendDate: prevDate,
+        updatedAtServer: serverTimestamp()
+      }, { merge: true });
+    });
   } else {
     const state = loadDemoDB();
     const bucket = ensureSchoolBucket(state, schoolId);
@@ -480,28 +502,30 @@ export async function chargeCanteenPurchase(schoolId, { student, items, totalMMK
     createdAt: nowIso
   };
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    const wRef = doc(db, 'schools', schoolId, 'canteen_wallets', student.id);
-    const wSnap = await getDoc(wRef);
-    const wData = wSnap.exists() ? wSnap.data() : { balanceMMK: 0, dailyLimitMMK: 10000, spentTodayMMK: 0, lastSpendDate: '' };
-    const isNewDay = wData.lastSpendDate !== today;
-    const prevSpent = isNewDay ? 0 : safeInt(wData.spentTodayMMK);
-    const nextBalance = safeInt(wData.balanceMMK) - amt;
-    if (nextBalance < 0) throw new Error('Wallet လက်ကျန်ငွေ မလုံလောက်ပါ — Top-up အရင်ဖြည့်ပါ။');
-    if (prevSpent + amt > safeInt(wData.dailyLimitMMK, 10000)) {
-      throw new Error(`ယနေ့သုံးစွဲခွင့် ကန့်သတ်ချက် (${safeInt(wData.dailyLimitMMK, 10000).toLocaleString()} MMK) ကျော်နေပါသည်။`);
-    }
-    await setDoc(doc(db, 'schools', schoolId, 'canteen_txns', txnId), { ...txn, createdAtServer: serverTimestamp() });
-    await setDoc(wRef, {
-      studentId: student.id,
-      studentName: student.fullName,
-      studentCode: student.studentCode,
-      campusId: student.campusId,
-      balanceMMK: nextBalance,
-      dailyLimitMMK: safeInt(wData.dailyLimitMMK, 10000),
-      spentTodayMMK: prevSpent + amt,
-      lastSpendDate: today,
-      updatedAtServer: serverTimestamp()
-    }, { merge: true });
+    await runTransaction(db, async (tx) => {
+      const wRef = doc(db, 'schools', schoolId, 'canteen_wallets', student.id);
+      const wSnap = await tx.get(wRef);
+      const wData = wSnap.exists() ? wSnap.data() : { balanceMMK: 0, dailyLimitMMK: 10000, spentTodayMMK: 0, lastSpendDate: '' };
+      const isNewDay = wData.lastSpendDate !== today;
+      const prevSpent = isNewDay ? 0 : safeInt(wData.spentTodayMMK);
+      const nextBalance = safeInt(wData.balanceMMK) - amt;
+      if (nextBalance < 0) throw new Error('Wallet လက်ကျန်ငွေ မလုံလောက်ပါ — Top-up အရင်ဖြည့်ပါ။');
+      if (prevSpent + amt > safeInt(wData.dailyLimitMMK, 10000)) {
+        throw new Error(`ယနေ့သုံးစွဲခွင့် ကန့်သတ်ချက် (${safeInt(wData.dailyLimitMMK, 10000).toLocaleString()} MMK) ကျော်နေပါသည်။`);
+      }
+      tx.set(doc(db, 'schools', schoolId, 'canteen_txns', txnId), { ...txn, createdAtServer: serverTimestamp() });
+      tx.set(wRef, {
+        studentId: student.id,
+        studentName: student.fullName,
+        studentCode: student.studentCode,
+        campusId: student.campusId,
+        balanceMMK: nextBalance,
+        dailyLimitMMK: safeInt(wData.dailyLimitMMK, 10000),
+        spentTodayMMK: prevSpent + amt,
+        lastSpendDate: today,
+        updatedAtServer: serverTimestamp()
+      }, { merge: true });
+    });
   } else {
     const state = loadDemoDB();
     const bucket = ensureSchoolBucket(state, schoolId);
@@ -570,8 +594,15 @@ export async function borrowLibraryBook(schoolId, { book, student, loanDays = 7 
     status: 'borrowed'
   };
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    await setDoc(doc(db, 'schools', schoolId, 'library_loans', id), { ...loan, createdAtServer: serverTimestamp() });
-    await updateDoc(doc(db, 'schools', schoolId, 'library_books', book.id), { availableCopies: increment(-1) });
+    await runTransaction(db, async (tx) => {
+      const bRef = doc(db, 'schools', schoolId, 'library_books', book.id);
+      const bSnap = await tx.get(bRef);
+      if (!bSnap.exists()) throw new Error('စာအုပ်မှတ်တမ်း မတွေ့ရှိပါ။');
+      const avail = safeInt(bSnap.data().availableCopies, 0);
+      if (avail <= 0) throw new Error('ဤစာအုပ် လက်ကျန်မရှိတော့ပါ။');
+      tx.set(doc(db, 'schools', schoolId, 'library_loans', id), { ...loan, createdAtServer: serverTimestamp() });
+      tx.update(bRef, { availableCopies: avail - 1 });
+    });
   } else {
     const state = loadDemoDB();
     const bucket = ensureSchoolBucket(state, schoolId);
@@ -595,16 +626,27 @@ export async function returnLibraryBook(schoolId, { loan, fineMMK = 0, recordFin
   const fine = safeInt(fineMMK, 0);
   const nowIso = new Date().toISOString();
   if (mode === 'live' && isFirebaseConfigured() && db) {
-    await updateDoc(doc(db, 'schools', schoolId, 'library_loans', loan.id), { status: 'returned', returnedAt: today, fineMMK: fine });
-    await updateDoc(doc(db, 'schools', schoolId, 'library_books', loan.bookId), { availableCopies: increment(1) });
-    if (fine > 0 && recordFineToLedger) {
-      const ledId = generateSafeCode('LED');
-      await setDoc(doc(db, 'schools', schoolId, 'ledger', ledId), {
-        id: ledId, entryNo: ledId, campusId: loan.campusId, type: 'income', category: 'Library Overdue Fine',
-        description: `${loan.studentName} — "${loan.bookTitle}"`, amountMMK: fine, method: 'Cash', refId: loan.id,
-        actorName: actor?.fullName || 'Librarian', createdAt: nowIso, createdAtServer: serverTimestamp()
-      });
-    }
+    await runTransaction(db, async (tx) => {
+      const lRef = doc(db, 'schools', schoolId, 'library_loans', loan.id);
+      const bRef = doc(db, 'schools', schoolId, 'library_books', loan.bookId);
+      const [lSnap, bSnap] = await Promise.all([tx.get(lRef), tx.get(bRef)]);
+      if (!lSnap.exists()) throw new Error('ငှားရမ်းမှတ်တမ်း မတွေ့ရှိပါ။');
+      if (lSnap.data().status === 'returned') throw new Error('ဤစာအုပ်ကို ပြန်အပ်လက်ခံပြီးသား ဖြစ်နေပါသည်။');
+      tx.update(lRef, { status: 'returned', returnedAt: today, fineMMK: fine });
+      if (bSnap.exists()) {
+        const avail = safeInt(bSnap.data().availableCopies, 0);
+        const total = safeInt(bSnap.data().totalCopies, avail + 1);
+        tx.update(bRef, { availableCopies: Math.min(total, avail + 1) });
+      }
+      if (fine > 0 && recordFineToLedger) {
+        const ledId = generateSafeCode('LED');
+        tx.set(doc(db, 'schools', schoolId, 'ledger', ledId), {
+          id: ledId, entryNo: ledId, campusId: loan.campusId, type: 'income', category: 'Library Overdue Fine',
+          description: `${loan.studentName} — "${loan.bookTitle}"`, amountMMK: fine, method: 'Cash', refId: loan.id,
+          actorName: actor?.fullName || 'Librarian', createdAt: nowIso, createdAtServer: serverTimestamp()
+        });
+      }
+    });
   } else {
     const state = loadDemoDB();
     const bucket = ensureSchoolBucket(state, schoolId);
