@@ -103,7 +103,7 @@ export async function chunkedInQuery(collectionRef, field, values = [], extraCon
  * Guardrail #6: Daily Anti-Duplicate Lock for Client-triggered Scheduled Jobs
  */
 export async function runOnceDailyJob(db, schoolId, jobName, callback) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateStr();
   const lockId = `${today}_${jobName}`;
   const lockRef = doc(db, 'schools', schoolId, 'cron_locks', lockId);
   let acquired = false;
@@ -353,4 +353,53 @@ export function downloadJsonBackup(filename, dataObj) {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+// ================= v16 MYANMAR TIMEZONE (Asia/Yangon +06:30) & HTML ESCAPE =================
+export function getLocalDateStr(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return getLocalDateStr(new Date());
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Yangon',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(d);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && day) return `${y}-${m}-${day}`;
+  } catch {}
+  const mm = new Date(d.getTime() + 390 * 60000);
+  return `${mm.getUTCFullYear()}-${String(mm.getUTCMonth() + 1).padStart(2, '0')}-${String(mm.getUTCDate()).padStart(2, '0')}`;
+}
+
+export function getLocalTimeStr(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Yangon',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).format(d);
+  } catch {
+    const mm = new Date(d.getTime() + 390 * 60000);
+    return `${String(mm.getUTCHours()).padStart(2, '0')}:${String(mm.getUTCMinutes()).padStart(2, '0')}`;
+  }
+}
+
+export function getLocalMonthStr(dateInput = new Date()) {
+  return getLocalDateStr(dateInput).slice(0, 7);
+}
+
+export function escapeHtml(str = '') {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
