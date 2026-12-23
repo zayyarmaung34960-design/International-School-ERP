@@ -1,5 +1,5 @@
-/* International School ERP — Service Worker for Background Status-Bar Notifications */
-self.addEventListener('install', (event) => {
+/* International School ERP — Hardened Service Worker for Background Status-Bar Notifications */
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
@@ -8,19 +8,24 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  let payload = { title: 'International School ERP', body: 'အသိပေးချက်အသစ် ရောက်ရှိပါသည်' };
+  let payload = {
+    title: 'International School ERP',
+    body: 'အသိပေးချက်အသစ် ရောက်ရှိပါသည်',
+    url: '/'
+  };
   try {
     if (event.data) {
       const parsed = event.data.json();
       payload = {
         title: parsed?.notification?.title || parsed?.data?.title || parsed?.title || payload.title,
         body: parsed?.notification?.body || parsed?.data?.body || parsed?.body || payload.body,
-        url: parsed?.data?.url || '/'
+        url: parsed?.data?.url || parsed?.fcmOptions?.link || '/'
       };
     }
   } catch {
     try {
-      payload.body = event.data?.text() || payload.body;
+      const txt = event.data?.text();
+      if (txt) payload.body = txt;
     } catch {}
   }
 
@@ -33,7 +38,7 @@ self.addEventListener('push', (event) => {
       renotify: true,
       vibrate: [200, 100, 200],
       data: { url: payload.url || '/' }
-    })
+    }).catch(() => {})
   );
 });
 
@@ -46,6 +51,6 @@ self.addEventListener('notificationclick', (event) => {
         if ('focus' in client) return client.focus();
       }
       if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
-    })
+    }).catch(() => {})
   );
 });
