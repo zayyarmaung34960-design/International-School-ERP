@@ -24,6 +24,7 @@ const EMPTY_WORKSPACE = {
   attendance: [],
   staff: [],
   leaves: [],
+  studentLeaves: [],
   payrolls: [],
   ledger: [],
   auditLogs: [],
@@ -120,7 +121,7 @@ export function AppProvider({ children }) {
         setWorkspace(EMPTY_WORKSPACE);
       } else if (chosenSchoolId) {
         setActiveSchoolId(chosenSchoolId);
-        const ws = await fetchSchoolWorkspace(chosenSchoolId, useMode, useProfile?.role);
+        const ws = await fetchSchoolWorkspace(chosenSchoolId, useMode, useProfile?.role, useProfile?.linkedStudentIds || []);
         if (ws) setWorkspace(ws);
       } else {
         setWorkspace(EMPTY_WORKSPACE);
@@ -354,14 +355,48 @@ export function AppProvider({ children }) {
       () => {}
     );
 
+    let unsubSl = null;
+    let unsubSlFallback = null;
+    const isFamilyRole = ['parent', 'student'].includes(currentUser.role);
+    const myLinkedIds = Array.isArray(currentUser.linkedStudentIds) ? currentUser.linkedStudentIds.filter(Boolean) : [];
+    const handleSlSnap = (snap) => {
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      setWorkspace((prev) => ({ ...prev, studentLeaves: list }));
+    };
+    if (isFamilyRole) {
+      if (myLinkedIds.length > 0) {
+        unsubSl = onSnapshot(
+          query(collection(db, 'schools', scId, 'student_leaves'), where('studentId', 'in', myLinkedIds.slice(0, 30)), limit(80)),
+          handleSlSnap,
+          () => {}
+        );
+      } else {
+        setWorkspace((prev) => ({ ...prev, studentLeaves: [] }));
+      }
+    } else if (['owner', 'operator', 'teacher', 'receptionist', 'nurse', 'driver', 'security'].includes(currentUser.role) || currentUser?.customPermissions?.student_leave_approve || currentUser?.customPermissions?.student_leave_request) {
+      unsubSl = onSnapshot(
+        query(collection(db, 'schools', scId, 'student_leaves'), orderBy('createdAt', 'desc'), limit(120)),
+        handleSlSnap,
+        () => {
+          if (!unsubSlFallback) {
+            unsubSlFallback = onSnapshot(query(collection(db, 'schools', scId, 'student_leaves'), limit(120)), handleSlSnap, () => {});
+          }
+        }
+      );
+    }
+
     return () => {
       unsubAtt();
       unsubHb();
       unsubNotif();
       if (unsubNotifFallback) unsubNotifFallback();
       unsubDailyMenu();
+      if (unsubSl) unsubSl();
+      if (unsubSlFallback) unsubSlFallback();
     };
-  }, [mode, currentUser?.uid, currentUser?.schoolId, currentUser?.role]);
+  }, [mode, currentUser?.uid, currentUser?.schoolId, currentUser?.role, JSON.stringify(currentUser?.linkedStudentIds || []), Boolean(currentUser?.customPermissions?.student_leave_approve), Boolean(currentUser?.customPermissions?.student_leave_request)]);
 
   const loginDemoRole = async (role) => {
     try {
@@ -375,7 +410,7 @@ export function AppProvider({ children }) {
       setActiveSchoolId(scId);
       setActiveCampusId(matched.campusId || 'all');
       if (scId) {
-        const ws = await fetchSchoolWorkspace(scId, 'demo', role);
+        const ws = await fetchSchoolWorkspace(scId, 'demo', role, matched.linkedStudentIds || []);
         if (ws) setWorkspace(ws);
       }
       if (role === 'founder') setActivePage('founder');
@@ -437,7 +472,7 @@ export function AppProvider({ children }) {
     const scId = found.schoolId || scList[0]?.id;
     setActiveSchoolId(scId);
     setActiveCampusId(found.campusId || 'all');
-    const ws = await fetchSchoolWorkspace(scId, 'demo', found.role);
+    const ws = await fetchSchoolWorkspace(scId, 'demo', found.role, found.linkedStudentIds || []);
     if (ws) setWorkspace(ws);
     setActivePage(found.role === 'founder' ? 'founder' : found.role === 'parent' ? 'parent' : 'dashboard');
   };
@@ -465,7 +500,7 @@ export function AppProvider({ children }) {
   const switchSchool = async (schoolId) => {
     setActiveSchoolId(schoolId);
     setActiveCampusId('all');
-    const ws = await fetchSchoolWorkspace(schoolId, mode, currentUser?.role);
+    const ws = await fetchSchoolWorkspace(schoolId, mode, currentUser?.role, currentUser?.linkedStudentIds || []);
     if (ws) setWorkspace(ws);
   };
 
