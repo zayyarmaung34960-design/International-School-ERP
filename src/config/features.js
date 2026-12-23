@@ -288,6 +288,209 @@ export const DEFAULT_SCHOOL_CONFIG = {
   receiptHeader: 'INTERNATIONAL SCHOOL ERP',
   receiptFooter: 'Thank you for partnering in your child’s future. Verified Official Receipt.',
   printerWidth: '80mm',
+  customSubjects: [
+    { id: 'sub_my', name: 'မြန်မာစာ (Myanmar)', maxMarks: 100, passMarks: 40, group: 'Core' },
+    { id: 'sub_en', name: 'အင်္ဂလိပ်စာ (English)', maxMarks: 100, passMarks: 40, group: 'Core' },
+    { id: 'sub_ma', name: 'သင်္ချာ (Mathematics)', maxMarks: 100, passMarks: 40, group: 'Core' },
+    { id: 'sub_sc', name: 'သိပ္ပံ (Science)', maxMarks: 100, passMarks: 40, group: 'Core' },
+    { id: 'sub_so', name: 'လူမှုရေး (Social Studies)', maxMarks: 100, passMarks: 40, group: 'Core' },
+    { id: 'sub_mo', name: 'စာရိတ္တနှင့် ပြည်သူ့နီတိ (Moral & Civics)', maxMarks: 100, passMarks: 40, group: 'Core' },
+    { id: 'sub_ls', name: 'ဘဝတွက်တာကျွမ်းကျင်စရာ (Life Skills)', maxMarks: 100, passMarks: 40, group: 'Activity' }
+  ],
+  rolePermissions: {},
+  customRoles: [],
+  customPermissionsCatalog: [],
   allowOwnerEditConfig: true,
   allowOperatorEditConfig: true
 };
+
+// ================= MYANMAR NATIONAL CURRICULUM SUBJECT PRESETS (KG - Grade 12) =================
+export const MYANMAR_SUBJECT_PRESETS = {
+  KG: {
+    label: 'သူငယ်တန်း (KG)',
+    subjects: [
+      { id: 'kg_my', name: 'မြန်မာစာ (Myanmar)', maxMarks: 100, passMarks: 40, group: 'KG' },
+      { id: 'kg_en', name: 'အင်္ဂလိပ်စာ (English)', maxMarks: 100, passMarks: 40, group: 'KG' },
+      { id: 'kg_ma', name: 'သင်္ချာ (Mathematics)', maxMarks: 100, passMarks: 40, group: 'KG' },
+      { id: 'kg_env', name: 'ပတ်ဝန်းကျင်လေ့လာရေး', maxMarks: 100, passMarks: 40, group: 'KG' },
+      { id: 'kg_art', name: 'အနုပညာ (ပန်းချီ/ဂီတ)', maxMarks: 100, passMarks: 40, group: 'KG' },
+      { id: 'kg_pe', name: 'ကာယပညာ', maxMarks: 100, passMarks: 40, group: 'KG' }
+    ]
+  },
+  PRIMARY: {
+    label: 'မူလတန်း (Grade 1 – 5)',
+    subjects: [
+      { id: 'pri_my', name: 'မြန်မာစာ (Myanmar)', maxMarks: 100, passMarks: 40, group: 'Primary' },
+      { id: 'pri_en', name: 'အင်္ဂလိပ်စာ (English)', maxMarks: 100, passMarks: 40, group: 'Primary' },
+      { id: 'pri_ma', name: 'သင်္ချာ (Mathematics)', maxMarks: 100, passMarks: 40, group: 'Primary' },
+      { id: 'pri_sc', name: 'သိပ္ပံ (Science)', maxMarks: 100, passMarks: 40, group: 'Primary' },
+      { id: 'pri_so', name: 'လူမှုရေး (Social Studies)', maxMarks: 100, passMarks: 40, group: 'Primary' },
+      { id: 'pri_mo', name: 'စာရိတ္တနှင့် ပြည်သူ့နီတိ', maxMarks: 100, passMarks: 40, group: 'Primary' },
+      { id: 'pri_ls', name: 'ဘဝတွက်တာကျွမ်းကျင်စရာ', maxMarks: 100, passMarks: 40, group: 'Primary' },
+      { id: 'pri_art', name: 'အနုပညာ (ပန်းချီ/ဂီတ)', maxMarks: 100, passMarks: 40, group: 'Primary' },
+      { id: 'pri_pe', name: 'ကာယပညာ', maxMarks: 100, passMarks: 40, group: 'Primary' }
+    ]
+  },
+  MIDDLE: {
+    label: 'အလယ်တန်း (Grade 6 – 9)',
+    subjects: [
+      { id: 'mid_my', name: 'မြန်မာစာ (Myanmar)', maxMarks: 100, passMarks: 40, group: 'Middle' },
+      { id: 'mid_en', name: 'အင်္ဂလိပ်စာ (English)', maxMarks: 100, passMarks: 40, group: 'Middle' },
+      { id: 'mid_ma', name: 'သင်္ချာ (Mathematics)', maxMarks: 100, passMarks: 40, group: 'Middle' },
+      { id: 'mid_sc', name: 'သိပ္ပံ (Science)', maxMarks: 100, passMarks: 40, group: 'Middle' },
+      { id: 'mid_geo', name: 'ပထဝီဝင် (Geography)', maxMarks: 100, passMarks: 40, group: 'Middle' },
+      { id: 'mid_his', name: 'သမိုင်း (History)', maxMarks: 100, passMarks: 40, group: 'Middle' },
+      { id: 'mid_mo', name: 'စာရိတ္တနှင့် ပြည်သူ့နီတိ', maxMarks: 100, passMarks: 40, group: 'Middle' },
+      { id: 'mid_ls', name: 'ဘဝတွက်တာကျွမ်းကျင်စရာ', maxMarks: 100, passMarks: 40, group: 'Middle' }
+    ]
+  },
+  HIGH_STEAMS1: {
+    label: 'အထက်တန်း (Grade 10–12 • သိပ္ပံ STEAMS-1)',
+    subjects: [
+      { id: 'hs1_my', name: 'မြန်မာစာ (Myanmar)', maxMarks: 100, passMarks: 40, group: 'High-Sci' },
+      { id: 'hs1_en', name: 'အင်္ဂလိပ်စာ (English)', maxMarks: 100, passMarks: 40, group: 'High-Sci' },
+      { id: 'hs1_ma', name: 'သင်္ချာ (Mathematics)', maxMarks: 100, passMarks: 40, group: 'High-Sci' },
+      { id: 'hs1_ch', name: 'ဓာတုဗေဒ (Chemistry)', maxMarks: 100, passMarks: 40, group: 'High-Sci' },
+      { id: 'hs1_ph', name: 'ရူပဗေဒ (Physics)', maxMarks: 100, passMarks: 40, group: 'High-Sci' },
+      { id: 'hs1_bi', name: 'ဇီဝဗေဒ (Biology)', maxMarks: 100, passMarks: 40, group: 'High-Sci' }
+    ]
+  },
+  HIGH_STEAMS2: {
+    label: 'အထက်တန်း (Grade 10–12 • ဝိပ္ပံ STEAMS-2)',
+    subjects: [
+      { id: 'hs2_my', name: 'မြန်မာစာ (Myanmar)', maxMarks: 100, passMarks: 40, group: 'High-Eco' },
+      { id: 'hs2_en', name: 'အင်္ဂလိပ်စာ (English)', maxMarks: 100, passMarks: 40, group: 'High-Eco' },
+      { id: 'hs2_ma', name: 'သင်္ချာ (Mathematics)', maxMarks: 100, passMarks: 40, group: 'High-Eco' },
+      { id: 'hs2_ch', name: 'ဓာတုဗေဒ (Chemistry)', maxMarks: 100, passMarks: 40, group: 'High-Eco' },
+      { id: 'hs2_ph', name: 'ရူပဗေဒ (Physics)', maxMarks: 100, passMarks: 40, group: 'High-Eco' },
+      { id: 'hs2_ec', name: 'ဘောဂဗေဒ (Economics)', maxMarks: 100, passMarks: 40, group: 'High-Eco' }
+    ]
+  },
+  HIGH_ARTS: {
+    label: 'အထက်တန်း (Grade 10–12 • ဝိဇ္ဇာ)',
+    subjects: [
+      { id: 'hsa_my', name: 'မြန်မာစာ (Myanmar)', maxMarks: 100, passMarks: 40, group: 'High-Arts' },
+      { id: 'hsa_en', name: 'အင်္ဂလိပ်စာ (English)', maxMarks: 100, passMarks: 40, group: 'High-Arts' },
+      { id: 'hsa_ma', name: 'သင်္ချာ (Mathematics)', maxMarks: 100, passMarks: 40, group: 'High-Arts' },
+      { id: 'hsa_geo', name: 'ပထဝီဝင် (Geography)', maxMarks: 100, passMarks: 40, group: 'High-Arts' },
+      { id: 'hsa_his', name: 'သမိုင်း (History)', maxMarks: 100, passMarks: 40, group: 'High-Arts' },
+      { id: 'hsa_ec', name: 'ဘောဂဗေဒ (Economics)', maxMarks: 100, passMarks: 40, group: 'High-Arts' }
+    ]
+  }
+};
+
+// ================= DYNAMIC RBAC PERMISSION CATALOG & DEFAULTS =================
+export const PERMISSION_CATALOG = [
+  { key: 'view_dashboard', label: 'ပင်မမျက်နှာပြင် ကြည့်ခွင့် (Dashboard)', group: 'Core' },
+  { key: 'manage_students', label: 'ကျောင်းသားစာရင်း စီမံခွင့် (SIS & Barcode)', group: 'Core' },
+  { key: 'create_parent_student', label: 'မိဘ / ကျောင်းသား အကောင့် ဖွင့်ခွင့်', group: 'Core' },
+  { key: 'manage_attendance', label: 'တက်ရောက်မှု & ကြို/ပို့ စီမံခွင့်', group: 'Core' },
+  { key: 'submit_operator', label: 'လူစုံစာရင်း Operator ထံ ပေးပို့ခွင့်', group: 'Core' },
+  { key: 'submit_owner', label: 'စာရင်းချုပ် Owner ထံ ပေးပို့ခွင့်', group: 'Core' },
+  { key: 'manage_fees', label: 'ကျောင်းလခ & ပြေစာ စစ်ဆေးခွင့်', group: 'Finance' },
+  { key: 'view_ledger', label: 'Master Ledger & အမြတ်စာရင်း ကြည့်ခွင့်', group: 'Finance' },
+  { key: 'maker_checker', label: 'Maker-Checker & ကြွေးကျန် သတိပေး', group: 'Finance' },
+  { key: 'hr_manage_staff', label: 'ဝန်ထမ်း/ဆရာ ထည့်သွင်း & လစာပေးခွင့်', group: 'HR' },
+  { key: 'leave_request', label: 'ခွင့်တင် & ကိုယ်ပိုင်လစာ ကြည့်ခွင့်', group: 'HR' },
+  { key: 'uniform_pos', label: 'ယူနီဖောင်း & စာအုပ် POS', group: 'Operations' },
+  { key: 'bus_ferry', label: 'ဖယ်ရီကား Tracker', group: 'Operations' },
+  { key: 'gate_pass', label: 'Gate Pass QR/PIN စစ်ဆေးခွင့်', group: 'Operations' },
+  { key: 'canteen_pos', label: 'ကန်တင်း POS & Wallet ငွေနုတ်ခွင့်', group: 'Operations' },
+  { key: 'canteen_menu_manage', label: 'ကန်တင်း မီနူး & နေ့စဉ်စာရင်း တင်ခွင့်', group: 'Operations' },
+  { key: 'library_manage', label: 'စာကြည့်တိုက် ငှား/အပ် & Barcode', group: 'Operations' },
+  { key: 'timetable_homework', label: 'အချိန်ဇယား၊ အိမ်စာ & PTC', group: 'Academics' },
+  { key: 'grading_manage', label: 'အမှတ်စာရင်း & Report Card ထုတ်ခွင့်', group: 'Academics' },
+  { key: 'custom_subjects_manage', label: 'ဘာသာရပ် ထည့်/ပြင်/ဖျက်ခွင့်', group: 'Academics' },
+  { key: 'visitor_log', label: 'ဧည့်သည်မှတ်တမ်း & Visitor Pass', group: 'Safety' },
+  { key: 'view_medical_alerts', label: 'Allergy / ဆေးမှတ်တမ်း ကြည့်ခွင့်', group: 'Safety' },
+  { key: 'safeguarding_vault', label: 'Safeguarding Vault (Owner သီးသန့်)', group: 'Safety', ownerOnly: true },
+  { key: 'manage_settings', label: 'ကျောင်းဆက်တင် & Backup စီမံခွင့်', group: 'Admin' },
+  { key: 'manage_permissions', label: 'Role လုပ်ပိုင်ခွင့်များ အဖွင့်/အပိတ် ပြင်ခွင့်', group: 'Admin' }
+];
+
+export const BUILTIN_ROLE_LIST = [
+  { id: 'operator', label: 'App Operator / Admin (ကျောင်းစီမံသူ)', level: 2 },
+  { id: 'teacher', label: 'Teacher (ဆရာ/ဆရာမ)', level: 3 },
+  { id: 'accountant', label: 'Accountant (စာရင်းကိုင်)', level: 3 },
+  { id: 'receptionist', label: 'Receptionist (ဧည့်ကြို/ရုံးအုပ်)', level: 3 },
+  { id: 'driver', label: 'Ferry Driver (ကျောင်းကားမောင်း)', level: 4 },
+  { id: 'security', label: 'Security Guard (လုံခြုံရေး)', level: 4 },
+  { id: 'cleaner', label: 'Cleaner / Housekeeping (သန့်ရှင်းရေး)', level: 4 },
+  { id: 'nurse', label: 'School Nurse (ကျောင်းသူနာပြု)', level: 4 },
+  { id: 'staff_other', label: 'Other Staff (အခြားဝန်ထမ်း)', level: 4 },
+  { id: 'parent', label: 'Parent / Guardian (မိဘ)', level: 5 },
+  { id: 'student', label: 'Student (ကျောင်းသား)', level: 5 }
+];
+
+export const DEFAULT_ROLE_PERMISSIONS = {
+  operator: [
+    'view_dashboard', 'manage_students', 'create_parent_student', 'manage_attendance',
+    'submit_owner', 'manage_fees', 'view_ledger', 'maker_checker', 'hr_manage_staff',
+    'leave_request', 'uniform_pos', 'bus_ferry', 'gate_pass', 'canteen_pos',
+    'canteen_menu_manage', 'library_manage', 'timetable_homework', 'grading_manage',
+    'custom_subjects_manage', 'visitor_log', 'view_medical_alerts', 'manage_settings',
+    'manage_permissions'
+  ],
+  teacher: [
+    'view_dashboard', 'manage_students', 'create_parent_student', 'manage_attendance',
+    'submit_operator', 'leave_request', 'bus_ferry', 'gate_pass', 'library_manage',
+    'timetable_homework', 'grading_manage', 'custom_subjects_manage', 'view_medical_alerts'
+  ],
+  accountant: [
+    'view_dashboard', 'manage_fees', 'view_ledger', 'maker_checker', 'hr_manage_staff', 'leave_request'
+  ],
+  receptionist: [
+    'view_dashboard', 'manage_students', 'create_parent_student', 'manage_attendance',
+    'gate_pass', 'visitor_log', 'leave_request'
+  ],
+  driver: ['view_dashboard', 'bus_ferry', 'leave_request'],
+  security: ['view_dashboard', 'gate_pass', 'visitor_log', 'leave_request'],
+  cleaner: ['view_dashboard', 'leave_request'],
+  nurse: ['view_dashboard', 'manage_students', 'view_medical_alerts', 'canteen_pos', 'leave_request'],
+  staff_other: ['view_dashboard', 'leave_request'],
+  parent: ['view_dashboard'],
+  student: ['view_dashboard', 'timetable_homework', 'grading_manage', 'library_manage']
+};
+
+export function getAllRolesForSchool(school) {
+  const custom = Array.isArray(school?.config?.customRoles) ? school.config.customRoles : [];
+  return [...BUILTIN_ROLE_LIST, ...custom];
+}
+
+export function getAllPermissionsForSchool(school) {
+  const custom = Array.isArray(school?.config?.customPermissionsCatalog) ? school.config.customPermissionsCatalog : [];
+  return [...PERMISSION_CATALOG, ...custom];
+}
+
+export function getRolePermissionState(school, roleId, permKey) {
+  if (roleId === 'owner') return true;
+  if (permKey === 'safeguarding_vault') return false;
+  const schoolMatrix = school?.config?.rolePermissions?.[roleId];
+  if (schoolMatrix && typeof schoolMatrix[permKey] === 'boolean') {
+    return schoolMatrix[permKey];
+  }
+  const defList = DEFAULT_ROLE_PERMISSIONS[roleId] || ['view_dashboard', 'leave_request'];
+  return defList.includes(permKey);
+}
+
+/**
+ * Dynamic RBAC evaluator:
+ * 1) founder -> false for school internal actions (Vendor-only)
+ * 2) owner   -> true for everything inside school
+ * 3) safeguarding_vault -> owner only
+ * 4) per-user override (user.customPermissions[permKey] === true|false)
+ * 5) school-level dynamic toggle (school.config.rolePermissions[role][permKey])
+ * 6) default built-in permissions for role
+ */
+export function hasPermission(school, user, permKey) {
+  if (!user) return false;
+  const role = user.role || '';
+  if (role === 'founder') return false;
+  if (role === 'owner') return true;
+  if (permKey === 'safeguarding_vault') return false;
+
+  if (user.customPermissions && typeof user.customPermissions[permKey] === 'boolean') {
+    return user.customPermissions[permKey];
+  }
+  return getRolePermissionState(school, role, permKey);
+}
