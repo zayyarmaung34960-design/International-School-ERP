@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { BookOpen, Plus, QrCode, RotateCcw, Tag, AlertCircle } from 'lucide-react';
+import { BookOpen, Plus, QrCode, Camera, RotateCcw, Tag, AlertCircle, Download } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMoney, safeInt } from '../utils/guardrails';
-import { normalizeScannerInput } from '../utils/barcode';
+import { normalizeScannerInput, codesMatch, downloadBarcodePng } from '../utils/barcode';
+import CameraScannerModal from '../components/CameraScannerModal';
 import { printBarcodeSticker } from '../utils/printEngine';
 import { upsertLibraryBook, borrowLibraryBook, returnLibraryBook } from '../services/phase2Service';
 import Modal from '../components/Modal';
@@ -17,6 +18,7 @@ export default function LibraryPage() {
   const [tab, setTab] = useState('loans');
   const [studentScan, setStudentScan] = useState('');
   const [bookScan, setBookScan] = useState('');
+  const [scanTarget, setScanTarget] = useState(null); // 'student' | 'book' | null
   const [showAddBook, setShowAddBook] = useState(false);
   const [bookForm, setBookForm] = useState({ title: '', author: '', barcode: '', category: 'Science', totalCopies: 3 });
 
@@ -31,8 +33,8 @@ export default function LibraryPage() {
     e.preventDefault();
     const sCode = normalizeScannerInput(studentScan);
     const bCode = normalizeScannerInput(bookScan);
-    const stu = students.find((s) => s.studentCode.toUpperCase() === sCode || s.id === studentScan);
-    const bk = books.find((b) => b.barcode.toUpperCase() === bCode || b.id === bookScan);
+    const stu = students.find((s) => codesMatch(sCode, s.studentCode) || s.id === studentScan);
+    const bk = books.find((b) => codesMatch(bCode, b.barcode) || b.id === bookScan);
     if (!stu) return showToast('ကျောင်းသား ID မတွေ့ပါ', 'error');
     if (!bk) return showToast('စာအုပ် Barcode မတွေ့ပါ', 'error');
     if (safeInt(bk.availableCopies) <= 0) return showToast('ဤစာအုပ် လက်ကျန်မရှိတော့ပါ', 'error');
@@ -75,11 +77,17 @@ export default function LibraryPage() {
           <QrCode className="w-4 h-4 text-amber-400 shrink-0" />
           <input list="lib-students" value={studentScan} onChange={(e) => setStudentScan(e.target.value)} placeholder="၁။ ကျောင်းသား ID Scan/ရွေးပါ (GHIS-2026-001)" className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs text-white" />
           <datalist id="lib-students">{students.map((s) => <option key={s.id} value={s.studentCode}>{s.fullName}</option>)}</datalist>
+          <button type="button" onClick={() => setScanTarget('student')} className="p-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shrink-0" title="Camera Scan ID">
+            <Camera className="w-4 h-4" />
+          </button>
         </div>
         <div className="md:col-span-5 flex items-center gap-2">
           <BookOpen className="w-4 h-4 text-emerald-400 shrink-0" />
           <input list="lib-books" value={bookScan} onChange={(e) => setBookScan(e.target.value)} placeholder="၂။ စာအုပ် Barcode Scan/ရွေးပါ (LIB-CAMB-001)" className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs text-white" />
           <datalist id="lib-books">{books.map((b) => <option key={b.id} value={b.barcode}>{b.title} ({b.availableCopies} avail)</option>)}</datalist>
+          <button type="button" onClick={() => setScanTarget('book')} className="p-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shrink-0" title="Camera Scan Book">
+            <Camera className="w-4 h-4" />
+          </button>
         </div>
         <button type="submit" className="md:col-span-2 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs">စာအုပ်ငှားမည်</button>
       </form>
@@ -126,9 +134,14 @@ export default function LibraryPage() {
               </div>
               <h3 className="font-extrabold text-sm text-slate-900">{bk.title}</h3>
               <p className="text-xs text-slate-500">{bk.author} • {bk.category}</p>
-              <button onClick={() => printBarcodeSticker({ schoolName: activeSchool?.name, title: bk.title, subtitle: bk.author, code: bk.barcode })} className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-1.5">
-                <Tag className="w-3.5 h-3.5" /> Book Barcode Sticker ထုတ်မည်
-              </button>
+              <div className="flex gap-2">
+                <button onClick={() => printBarcodeSticker({ schoolName: activeSchool?.name, title: bk.title, subtitle: bk.author, code: bk.barcode })} className="flex-1 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5" /> Sticker Print
+                </button>
+                <button onClick={async () => { const res = await downloadBarcodePng(bk.barcode, `book-${bk.barcode}`); if (res?.ok) showToast(`Barcode PNG သိမ်းပြီး`); }} className="px-3 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center gap-1" title="PNG သိမ်းမည်">
+                  <Download className="w-3.5 h-3.5" /> PNG
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -149,6 +162,15 @@ export default function LibraryPage() {
           </div>
         </form>
       </Modal>
+      <CameraScannerModal
+        open={Boolean(scanTarget)}
+        onClose={() => setScanTarget(null)}
+        onDetected={(code) => {
+          if (scanTarget === 'student') { setStudentScan(code); showToast(`ကျောင်းသား ID: ${code} ဖတ်ပြီးပါပြီ`); }
+          else if (scanTarget === 'book') { setBookScan(code); showToast(`စာအုပ် Barcode: ${code} ဖတ်ပြီးပါပြီ`); }
+        }}
+        title={scanTarget === 'student' ? 'ကျောင်းသား ID စကင်ဖတ်ရန်' : 'စာအုပ် Barcode စကင်ဖတ်ရန်'}
+      />
     </div>
   );
 }

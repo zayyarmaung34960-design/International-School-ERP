@@ -356,6 +356,25 @@ export default function ParentPortalPage() {
           {isFeatureActive(activeSchool, 'canteen_wallet') && (
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
               <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2"><Utensils className="w-4 h-4 text-emerald-600" /> ကန်တင်း Wallet & နေ့စဉ်သုံးစွဲကန့်သတ်ချက်</h3>
+              {(() => {
+                const dm = (workspace.dailyMenus || []).find((d) => d.date === today && d.published);
+                if (!dm) return null;
+                return (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs space-y-1.5">
+                    <p className="font-extrabold text-amber-900">🍱 ယနေ့ ကန်တင်း နေ့စဉ်မီနူး ({today})</p>
+                    {dm.note && <p className="text-amber-800">{dm.note}</p>}
+                    {(dm.itemsSnapshot || []).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {dm.itemsSnapshot.map((it, idx) => (
+                          <span key={idx} className="px-2 py-0.5 rounded-full bg-white border border-amber-300 text-[11px] font-bold text-slate-800">
+                            {it.name} • {formatMoney(it.priceMMK)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               {myChildren.map((c) => {
                 const w = myWallets.find((x) => x.studentId === c.id) || { balanceMMK: 0, dailyLimitMMK: 10000 };
                 return (
@@ -456,7 +475,7 @@ export default function ParentPortalPage() {
 
           {isFeatureActive(activeSchool, 'multi_curriculum_grading') && (
             <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
-              <h3 className="font-extrabold text-sm text-slate-900">🎓 Official Report Cards (IGCSE / IB / Rubric)</h3>
+              <h3 className="font-extrabold text-sm text-slate-900">🎓 Official Report Cards (မြန်မာသင်ရိုး / IGCSE / IB / Rubric)</h3>
               {myReports.length === 0 ? (
                 <p className="text-xs text-slate-400">Report Card မထုတ်ရသေးပါ</p>
               ) : (

@@ -11,9 +11,12 @@ import {
   Save
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { FEATURE_CATALOG } from '../config/features';
-import { updateSchoolRecord, createLinkedUserAccount, forceLogoutUser, changeOwnPasswordLive, STAFF_ROLE_CATALOG } from '../services/erpService';
-import { triggerRawBtTestPrint } from '../utils/printEngine';
+import { FEATURE_CATALOG, getAllRolesForSchool, getAllPermissionsForSchool, getRolePermissionState, hasPermission } from '../config/features';
+import { updateSchoolRecord, createLinkedUserAccount, forceLogoutUser, changeOwnPasswordLive, updateUserProfileRecord } from '../services/erpService';
+import { sendTestSystemNotification } from '../services/notificationService';
+import CameraScannerModal from '../components/CameraScannerModal';
+import Modal from '../components/Modal';
+import { triggerRawBtTestPrint, openPrintPreview } from '../utils/printEngine';
 import { normalizeScannerInput } from '../utils/barcode';
 import { downloadJsonBackup } from '../utils/guardrails';
 
@@ -23,6 +26,15 @@ export default function SettingsPage() {
   const [scannerTest, setScannerTest] = useState('');
   const [newOwnPw, setNewOwnPw] = useState('');
   const [customRoleTitle, setCustomRoleTitle] = useState('');
+  const [customRoleId, setCustomRoleId] = useState('');
+  const [customPermLabel, setCustomPermLabel] = useState('');
+  const [customPermKey, setCustomPermKey] = useState('');
+  const [rbacRole, setRbacRole] = useState('teacher');
+  const [overrideUser, setOverrideUser] = useState(null);
+  const [showTestScanner, setShowTestScanner] = useState(false);
+  const canManagePerms = isOwner || hasPermission(activeSchool, currentUser, 'manage_permissions');
+  const allRoles = getAllRolesForSchool(activeSchool);
+  const allPermissions = getAllPermissionsForSchool(activeSchool);
 
   const role = currentUser?.role || 'owner';
   const isFounder = role === 'founder';
@@ -186,6 +198,7 @@ export default function SettingsPage() {
           { id: 'config', label: 'ကျောင်းအချက်အလက် & ဘဏ်အကောင့်', icon: CreditCard },
           { id: 'campuses', label: 'ကျောင်းခွဲများ (Campuses)', icon: Building2 },
           { id: 'users', label: 'အကောင့်များ & Force-Logout', icon: Lock },
+          ...(canManagePerms ? [{ id: 'rbac', label: 'Role & လုပ်ပိုင်ခွင့်များ (RBAC)', icon: Sliders }] : []),
           { id: 'hardware', label: 'Printer & Scanner စစ်ဆေးရန်', icon: Printer }
         ].map((item) => {
           const Icon = item.icon;
@@ -475,16 +488,27 @@ export default function SettingsPage() {
                   <p className="font-bold text-slate-900">{u.fullName}</p>
                   <p className="text-slate-500 font-mono">{u.email || '-'} • {u.phone || '-'} • Code: {u.loginId} • <span className="uppercase font-bold text-indigo-700">{u.role}</span> • v{u.sessionVersion || 1}</p>
                 </div>
-                <button
-                  onClick={async () => {
-                    await forceLogoutUser(u.uid, mode);
-                    await refreshData();
-                    showToast(`${u.fullName} ၏ စက်အားလုံးမှ Remote Force-Logout လုပ်ပြီးပါပြီ`);
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg border border-rose-300 text-rose-700 font-bold flex items-center gap-1 hover:bg-rose-50"
-                >
-                  <LogOut className="w-3.5 h-3.5" /> Kill Session
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {canManagePerms && u.role !== 'owner' && (
+                    <button
+                      type="button"
+                      onClick={() => setOverrideUser({ ...u })}
+                      className="px-2.5 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 font-bold hover:bg-indigo-50"
+                    >
+                      လုပ်ပိုင်ခွင့်
+                    </button>
+                  )}
+                  <button
+                    onClick={async () => {
+                      await forceLogoutUser(u.uid, mode);
+                      await refreshData();
+                      showToast(`${u.fullName} ၏ စက်အားလုံးမှ Remote Force-Logout လုပ်ပြီးပါပြီ`);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-rose-300 text-rose-700 font-bold flex items-center gap-1 hover:bg-rose-50"
+                  >
+                    <LogOut className="w-3.5 h-3.5" /> Kill
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -499,18 +523,139 @@ export default function SettingsPage() {
               <input required minLength={6} type="password" placeholder="Password (အနည်းဆုံး ၆ လုံး) *" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
             </div>
             <select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="w-full px-3 py-2 rounded-xl border text-sm font-bold bg-white">
-              {STAFF_ROLE_CATALOG.filter((r) => isOwner || r.id !== 'operator').map((r) => (
+              {allRoles.filter((r) => isOwner || r.id !== 'operator').map((r) => (
                 <option key={r.id} value={r.id}>{r.label}</option>
               ))}
             </select>
             <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-100 text-[11px] text-indigo-900">
               <b>လုပ်ပိုင်ခွင့်များ:</b>{' '}
-              {(STAFF_ROLE_CATALOG.find((r) => r.id === newUser.role)?.permissions || []).join(', ')}
+              {allPermissions.filter((p) => getRolePermissionState(activeSchool, newUser.role, p.key)).map((p) => p.label.split('(')[0].trim()).join(' • ') || 'Basic Access'}
             </div>
             <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold">
               Create User Account (Gmail + Phone + Code + PW)
             </button>
           </form>
+        </div>
+      )}
+
+      {/* TAB 4B: DYNAMIC ROLE & PERMISSIONS MANAGER (Owner & Authorized Operator) */}
+      {tab === 'rbac' && canManagePerms && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Add Custom Role */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+              <h3 className="text-xs font-extrabold text-slate-900">➕ ဝန်ထမ်း Role အသစ် ထပ်တိုးရန် (Custom Role)</h3>
+              <div className="grid grid-cols-2 gap-2">
+                <input placeholder="Role ID (ဥပမာ- librarian)" value={customRoleId} onChange={(e) => setCustomRoleId(e.target.value)} className="px-3 py-2 border rounded-xl text-xs font-mono" />
+                <input placeholder="Role အမည် (ဥပမာ- စာကြည့်တိုက်မှူး)" value={customRoleTitle} onChange={(e) => setCustomRoleTitle(e.target.value)} className="px-3 py-2 border rounded-xl text-xs" />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const id = customRoleId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                  const label = customRoleTitle.trim();
+                  if (!id || !label) return showToast('Role ID နှင့် အမည် နှစ်ခုလုံး ဖြည့်ပါ', 'error');
+                  if (allRoles.some((r) => r.id === id)) return showToast('ဤ Role ID ရှိပြီးသား ဖြစ်ပါသည်', 'error');
+                  const nextRoles = [...(activeSchool?.config?.customRoles || []), { id, label, level: 4, isCustom: true }];
+                  const nextCfg = { ...(activeSchool?.config || {}), customRoles: nextRoles };
+                  await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Added custom role ${id}`, mode);
+                  setCfg(nextCfg);
+                  setRbacRole(id);
+                  setCustomRoleId(''); setCustomRoleTitle('');
+                  await refreshData();
+                  showToast(`Role "${label}" ထပ်တိုးပြီးပါပြီ`);
+                }}
+                className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-extrabold"
+              >
+                + Role အသစ် ထည့်မည်
+              </button>
+            </div>
+
+            {/* Add Custom Permission */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+              <h3 className="text-xs font-extrabold text-slate-900">➕ လုပ်ပိုင်ခွင့်အသစ် ထပ်တိုးရန် (Custom Permission)</h3>
+              <div className="grid grid-cols-2 gap-2">
+                <input placeholder="Key (ဥပမာ- lab_inventory)" value={customPermKey} onChange={(e) => setCustomPermKey(e.target.value)} className="px-3 py-2 border rounded-xl text-xs font-mono" />
+                <input placeholder="ဖော်ပြချက် (ဥပမာ- ဓာတ်ခွဲခန်း စီမံခွင့်)" value={customPermLabel} onChange={(e) => setCustomPermLabel(e.target.value)} className="px-3 py-2 border rounded-xl text-xs" />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const key = customPermKey.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                  const label = customPermLabel.trim();
+                  if (!key || !label) return showToast('Key နှင့် ဖော်ပြချက် ဖြည့်ပါ', 'error');
+                  if (allPermissions.some((p) => p.key === key)) return showToast('ဤ Permission Key ရှိပြီးသား ဖြစ်ပါသည်', 'error');
+                  const nextCat = [...(activeSchool?.config?.customPermissionsCatalog || []), { key, label, group: 'Custom' }];
+                  const nextCfg = { ...(activeSchool?.config || {}), customPermissionsCatalog: nextCat };
+                  await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Added custom permission ${key}`, mode);
+                  setCfg(nextCfg);
+                  setCustomPermKey(''); setCustomPermLabel('');
+                  await refreshData();
+                  showToast(`လုပ်ပိုင်ခွင့် "${label}" ထပ်တိုးပြီးပါပြီ`);
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
+              >
+                + Permission အသစ် ထည့်မည်
+              </button>
+            </div>
+          </div>
+
+          {/* Role Permission Matrix */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">Role အလိုက် လုပ်ပိုင်ခွင့် အဖွင့် / အပိတ် ထိန်းချုပ်ခန်း</h3>
+                <p className="text-[11px] text-slate-500">Owner သည် အမြဲ Full Access ဖြစ်ပြီး Safeguarding Vault ကို Owner တစ်ဦးတည်းသာ ခွင့်ပြုထားပါသည်။</p>
+              </div>
+              <select value={rbacRole} onChange={(e) => setRbacRole(e.target.value)} className="px-3 py-2 rounded-xl border border-indigo-300 text-xs font-extrabold bg-indigo-50 text-indigo-900">
+                {allRoles.map((r) => (
+                  <option key={r.id} value={r.id}>{r.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {allPermissions.map((perm) => {
+                const locked = Boolean(perm.ownerOnly) || (rbacRole === 'operator' && !isOwner);
+                const enabled = getRolePermissionState(activeSchool, rbacRole, perm.key);
+                return (
+                  <button
+                    key={perm.key}
+                    type="button"
+                    disabled={locked}
+                    onClick={async () => {
+                      const prevMatrix = activeSchool?.config?.rolePermissions || {};
+                      const prevRoleMap = prevMatrix[rbacRole] || {};
+                      const nextMatrix = {
+                        ...prevMatrix,
+                        [rbacRole]: { ...prevRoleMap, [perm.key]: !enabled }
+                      };
+                      const nextCfg = { ...(activeSchool?.config || {}), rolePermissions: nextMatrix };
+                      await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Set ${rbacRole}.${perm.key} = ${!enabled}`, mode);
+                      setCfg(nextCfg);
+                      await refreshData();
+                      showToast(`${rbacRole} → ${perm.label}: ${!enabled ? 'ဖွင့်ပြီး' : 'ပိတ်ပြီး'}`);
+                    }}
+                    className={`p-3 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
+                      locked
+                        ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed'
+                        : enabled
+                        ? 'bg-emerald-50 border-emerald-300'
+                        : 'bg-white border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">{perm.label}</p>
+                      <p className="text-[10px] text-slate-500 font-mono">{perm.group} • {perm.key}</p>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${enabled ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                      {enabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 
@@ -522,13 +667,28 @@ export default function SettingsPage() {
             <p className="text-xs text-slate-500">Android RawBT App သို့မဟုတ် Browser AirPrint/Thermal Printer စမ်းသပ်ရန်</p>
             <div className="flex flex-wrap gap-2">
               <button
+                type="button"
+                onClick={async () => {
+                  const res = await sendTestSystemNotification();
+                  if (res.ok) showToast('အပေါ်ဘား Notification စမ်းသပ်ပို့ပြီးပါပြီ');
+                  else showToast('Notification ခွင့်ပြုချက် ဖွင့်ပေးပါ (Settings → Notifications)', 'error');
+                }}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+              >
+                🔔 Notification စမ်းမည်
+              </button>
+              <button
                 onClick={() => triggerRawBtTestPrint(activeSchool.name)}
                 className="px-4 py-2.5 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5"
               >
                 <Printer className="w-4 h-4" /> RawBT Test Print
               </button>
               <button
-                onClick={() => window.print()}
+                onClick={() => openPrintPreview({
+                  title: 'Printer-Test-Sheet',
+                  barcodeCode: 'TEST-2026-ERP',
+                  htmlBody: `<div class="center"><h2>${activeSchool?.name || 'International School ERP'}</h2><p>မြန်မာ Unicode နှင့် Barcode Print စမ်းသပ်ချက် အောင်မြင်ပါသည်။</p><p>${new Date().toLocaleString()}</p></div>`
+                })}
                 className="px-4 py-2.5 rounded-xl border text-xs font-bold"
               >
                 Browser / AirPrint Test
@@ -547,7 +707,10 @@ export default function SettingsPage() {
           </div>
 
           <div className="bg-white rounded-2xl border p-5 space-y-3">
-            <h3 className="font-extrabold text-sm">Barcode Scanner Diagnostics (Myanmar Keyboard Auto-Fix)</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-extrabold text-sm">Barcode Scanner Diagnostics</h3>
+              <button type="button" onClick={() => setShowTestScanner(true)} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">📷 Camera Scan စမ်းမည်</button>
+            </div>
             <input
               value={scannerTest}
               onChange={(e) => setScannerTest(e.target.value)}
@@ -563,6 +726,43 @@ export default function SettingsPage() {
           </div>
         </div>
       )}
+      {/* Per-User Custom Permission Override Modal */}
+      <Modal open={Boolean(overrideUser)} onClose={() => setOverrideUser(null)} title={`တစ်ဦးချင်း လုပ်ပိုင်ခွင့် — ${overrideUser?.fullName || ''}`} maxWidth="max-w-2xl">
+        {overrideUser && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-600">Role: <b className="uppercase">{overrideUser.role}</b> — သီးသန့် ဖွင့်/ပိတ် ပြုလုပ်ထားသည့် လုပ်ပိုင်ခွင့်များသည် Role မူလသတ်မှတ်ချက်ထက် ဦးစားပေးပါမည်။</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[55vh] overflow-y-auto">
+              {allPermissions.filter((p) => !p.ownerOnly).map((p) => {
+                const eff = hasPermission(activeSchool, overrideUser, p.key);
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={async () => {
+                      const nextCustom = { ...(overrideUser.customPermissions || {}), [p.key]: !eff };
+                      await updateUserProfileRecord(overrideUser.uid, { customPermissions: nextCustom }, overrideUser, mode);
+                      setOverrideUser({ ...overrideUser, customPermissions: nextCustom });
+                      await refreshData();
+                      showToast(`${overrideUser.fullName} → ${p.label}: ${!eff ? 'ON' : 'OFF'}`);
+                    }}
+                    className={`p-2.5 rounded-xl border text-left text-xs flex justify-between items-center gap-2 ${eff ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-slate-200'}`}
+                  >
+                    <span className="font-bold text-slate-800 truncate">{p.label}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${eff ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'}`}>{eff ? 'ON' : 'OFF'}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <CameraScannerModal
+        open={showTestScanner}
+        onClose={() => setShowTestScanner(false)}
+        onDetected={(code) => { setScannerTest(code); showToast(`Scan အောင်မြင်: ${code}`); }}
+        title="Barcode / QR Scanner စမ်းသပ်ရန်"
+      />
     </div>
   );
 }

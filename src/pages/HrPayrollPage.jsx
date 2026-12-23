@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Plus, Copy, CheckCircle2, Calendar, Camera, Wallet } from 'lucide-react';
+import { Plus, Copy, CheckCircle2, Calendar, Camera, Wallet, Edit3 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMoney, copyToClipboard, compressImageToDataUrl } from '../utils/guardrails';
+import { getAllRolesForSchool, hasPermission } from '../config/features';
 import {
   upsertStaff,
   createLinkedUserAccount,
@@ -22,7 +23,10 @@ export default function HrPayrollPage() {
   const [payStaff, setPayStaff] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(null);
 
-  const isAdmin = ['owner', 'operator'].includes(currentUser?.role);
+  const isAdmin = hasPermission(activeSchool, currentUser, 'hr_manage_staff');
+  const allRoles = getAllRolesForSchool(activeSchool);
+  const gradeOptions = activeSchool?.config?.grades || ['KG', 'Grade 1', 'Grade 2', 'Grade 3'];
+  const subjectOptions = (activeSchool?.config?.customSubjects || []).map((s) => s.name);
   const byCampus = (arr = []) =>
     activeCampusId === 'all' ? arr : arr.filter((x) => x.campusId === activeCampusId);
 
@@ -43,7 +47,11 @@ export default function HrPayrollPage() {
     paymentMethod: 'KBZPay (KPay)',
     paymentAccountName: '',
     paymentAccountNumber: '',
-    baseSalaryMMK: 600000
+    baseSalaryMMK: 600000,
+    teacherType: 'အတန်းပိုင်ဆရာမ (Homeroom)',
+    assignedGrades: [],
+    assignedSection: 'A',
+    assignedSubject: ''
   });
 
   const [leaveForm, setLeaveForm] = useState({
@@ -72,7 +80,7 @@ export default function HrPayrollPage() {
     // Strip auth-only fields so plaintext password is NEVER stored in staff docs
     const { password: staffPassword, createLoginAcc, loginCode, gmail, ...cleanStaff } = staffForm;
     await upsertStaff(activeSchoolId, { ...cleanStaff, photoBlobId }, currentUser, mode);
-    if (createLoginAcc) {
+    if (!staffForm.id && createLoginAcc) {
       if (!(gmail || staffForm.phone || loginCode)) {
         showToast('ဝန်ထမ်းစာရင်းသိမ်းပြီး — Login အကောင့်ဖွင့်ရန် Gmail / ဖုန်းနံပါတ် / Code တစ်ခုခု ဖြည့်ပါ', 'error');
       } else if ((staffPassword || '').trim().length < 6) {
@@ -89,6 +97,10 @@ export default function HrPayrollPage() {
             phone: staffForm.phone || '',
             gmail: gmail || '',
             campusId: cleanStaff.campusId || 'all',
+            assignedGrades: staffForm.role === 'teacher' ? (staffForm.assignedGrades || []) : [],
+            assignedSection: staffForm.role === 'teacher' ? (staffForm.assignedSection || '') : '',
+            teacherType: staffForm.role === 'teacher' ? (staffForm.teacherType || '') : '',
+            assignedSubject: staffForm.role === 'teacher' ? (staffForm.assignedSubject || '') : '',
             mode
           });
         } catch (err) {
@@ -102,7 +114,8 @@ export default function HrPayrollPage() {
     setStaffForm({
       role: 'teacher', gmail: '', phone: '', loginCode: '', password: '', createLoginAcc: true,
       fullName: '', position: 'Homeroom Teacher', campusId: activeSchool?.campuses?.[0]?.id || 'campus_ygn',
-      paymentMethod: 'KBZPay (KPay)', paymentAccountName: '', paymentAccountNumber: '', baseSalaryMMK: 600000
+      paymentMethod: 'KBZPay (KPay)', paymentAccountName: '', paymentAccountNumber: '', baseSalaryMMK: 600000,
+      teacherType: 'အတန်းပိုင်ဆရာမ (Homeroom)', assignedGrades: [], assignedSection: 'A', assignedSubject: ''
     });
     showToast('ဝန်ထမ်း/ဆရာ စာရင်းထည့်ပြီးပါပြီ');
   };
@@ -199,13 +212,52 @@ export default function HrPayrollPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {staffList.map((st) => (
             <div key={st.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-              <div className="flex items-center gap-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
                 <Avatar name={st.fullName} blobId={st.photoBlobId} size="lg" />
                 <div className="min-w-0">
                   <h3 className="font-extrabold text-sm text-slate-900 truncate">{st.fullName}</h3>
                   <p className="text-xs text-slate-500 truncate">{st.position}{st.role ? ` • ${String(st.role).toUpperCase()}` : ''}</p>
+                  {Array.isArray(st.assignedGrades) && st.assignedGrades.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {st.assignedGrades.map((g) => (
+                        <span key={g} className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+                          {g}{st.assignedSection ? `-${st.assignedSection}` : ''}
+                        </span>
+                      ))}
+                      {st.assignedSubject && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold">{st.assignedSubject}</span>
+                      )}
+                    </div>
+                  )}
                   <p className="text-xs font-extrabold text-emerald-700 mt-0.5">{formatMoney(st.baseSalaryMMK)} / လ</p>
                 </div>
+                </div>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStaffForm({
+                        role: st.role || 'teacher', gmail: '', phone: st.phone || '', loginCode: '', password: '',
+                        createLoginAcc: false, id: st.id, fullName: st.fullName || '', position: st.position || '',
+                        campusId: st.campusId || activeSchool?.campuses?.[0]?.id || 'campus_ygn',
+                        paymentMethod: st.paymentMethod || 'KBZPay (KPay)',
+                        paymentAccountName: st.paymentAccountName || '',
+                        paymentAccountNumber: st.paymentAccountNumber || '',
+                        baseSalaryMMK: st.baseSalaryMMK || 600000,
+                        teacherType: st.teacherType || 'အတန်းပိုင်ဆရာမ (Homeroom)',
+                        assignedGrades: Array.isArray(st.assignedGrades) ? st.assignedGrades : [],
+                        assignedSection: st.assignedSection || 'A',
+                        assignedSubject: st.assignedSubject || ''
+                      });
+                      setShowAddStaff(true);
+                    }}
+                    className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 shrink-0"
+                    title="ဝန်ထမ်း/အတန်း ပြင်ရန်"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1">
                 <div className="flex items-center justify-between">
@@ -333,7 +385,7 @@ export default function HrPayrollPage() {
       )}
 
       {/* Add Staff Modal */}
-      <Modal open={showAddStaff} onClose={() => setShowAddStaff(false)} title="ဆရာ/ဝန်ထမ်းအသစ် ထည့်ရန်">
+      <Modal open={showAddStaff} onClose={() => setShowAddStaff(false)} title={staffForm.id ? "ဆရာ/ဝန်ထမ်းနှင့် အတန်းတာဝန် ပြင်ဆင်ရန်" : "ဆရာ/ဝန်ထမ်းအသစ် ထည့်ရန်"}>
         <form onSubmit={handleSaveStaff} className="space-y-3.5">
           <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border">
             <Avatar name={staffForm.fullName || 'T'} previewUrl={photoPreview} size="lg" />
@@ -359,6 +411,7 @@ export default function HrPayrollPage() {
             <input placeholder="KPay/Bank နံပါတ်" value={staffForm.paymentAccountNumber} onChange={(e) => setStaffForm({ ...staffForm, paymentAccountNumber: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
           </div>
           <div className="pt-3 border-t border-slate-200 space-y-2.5">
+            {!staffForm.id && (
             <label className="flex items-center gap-2 text-xs font-extrabold text-indigo-800">
               <input
                 type="checkbox"
@@ -367,22 +420,64 @@ export default function HrPayrollPage() {
               />
               🔐 ဝန်ထမ်း Login အကောင့် တစ်ပါတည်း ဖွင့်ပေးမည် (4-Method Login)
             </label>
+            )}
             <select
               value={staffForm.role || 'teacher'}
               onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
             >
-              <option value="teacher">Teacher (ဆရာ/ဆရာမ)</option>
-              {currentUser?.role === 'owner' && <option value="operator">App Operator / Admin (ကျောင်းစီမံသူ)</option>}
-              <option value="accountant">Accountant (စာရင်းကိုင်)</option>
-              <option value="receptionist">Receptionist (ဧည့်ကြို/ရုံးအုပ်)</option>
-              <option value="driver">Ferry Driver (ကျောင်းကားမောင်း)</option>
-              <option value="security">Security Guard (လုံခြုံရေး)</option>
-              <option value="cleaner">Cleaner / Housekeeping (သန့်ရှင်းရေးဝန်ထမ်း)</option>
-              <option value="nurse">School Nurse (ကျောင်းသူနာပြု)</option>
-              <option value="staff_other">Other Staff (အခြားဝန်ထမ်း)</option>
+              {allRoles
+                .filter((r) => !['parent', 'student'].includes(r.id) && (currentUser?.role === 'owner' || r.id !== 'operator'))
+                .map((r) => (
+                  <option key={r.id} value={r.id}>{r.label}</option>
+                ))}
             </select>
-            {staffForm.createLoginAcc !== false && (
+
+            {/* Teacher Class Assignment Box */}
+            {staffForm.role === 'teacher' && (
+              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                <p className="text-[11px] font-extrabold text-indigo-900">📚 ဆရာ/ဆရာမ သက်ဆိုင်ရာ အတန်း ပူးတွဲသတ်မှတ်ရန်</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select value={staffForm.teacherType || 'အတန်းပိုင်ဆရာမ (Homeroom)'} onChange={(e) => setStaffForm({ ...staffForm, teacherType: e.target.value })} className="px-2.5 py-1.5 rounded-lg border bg-white text-xs font-bold">
+                    <option value="အတန်းပိုင်ဆရာမ (Homeroom)">အတန်းပိုင်ဆရာမ (Homeroom)</option>
+                    <option value="ဘာသာရပ်ပြဆရာမ (Subject)">ဘာသာရပ်ပြဆရာမ (Subject)</option>
+                    <option value="အကူဆရာမ (Assistant)">အကူဆရာမ (Assistant)</option>
+                  </select>
+                  <input placeholder="Section (ဥပမာ- A, B သို့မဟုတ် All)" value={staffForm.assignedSection || ''} onChange={(e) => setStaffForm({ ...staffForm, assignedSection: e.target.value })} className="px-2.5 py-1.5 rounded-lg border bg-white text-xs" />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {gradeOptions.map((g) => {
+                    const selected = (staffForm.assignedGrades || []).includes(g);
+                    return (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => {
+                          const cur = staffForm.assignedGrades || [];
+                          setStaffForm({ ...staffForm, assignedGrades: selected ? cur.filter((x) => x !== g) : [...cur, g] });
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                          selected ? 'bg-indigo-700 text-white border-indigo-700' : 'bg-white text-slate-700 border-slate-300'
+                        }`}
+                      >
+                        {selected ? '✓ ' : '+ '}{g}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  list="hr-subjects-list"
+                  placeholder="သင်ကြားသည့် ဘာသာရပ် (Optional)"
+                  value={staffForm.assignedSubject || ''}
+                  onChange={(e) => setStaffForm({ ...staffForm, assignedSubject: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs"
+                />
+                <datalist id="hr-subjects-list">
+                  {subjectOptions.map((name) => <option key={name} value={name} />)}
+                </datalist>
+              </div>
+            )}
+            {!staffForm.id && staffForm.createLoginAcc !== false && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="email"

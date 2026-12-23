@@ -13,6 +13,7 @@ import {
   Search
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { openPrintPreview } from '../utils/printEngine';
 
 const GUIDE_SECTIONS = [
   {
@@ -141,6 +142,24 @@ const GUIDE_SECTIONS = [
     tips: [
       'ပြေစာအားလုံးကို Immutable Audit Log နှင့် Master Summary Ledger တွင် အလိုအလျောက် စာရင်းသွင်းပေးပါသည်။'
     ]
+  },
+  {
+    id: 'pro_tools',
+    title: '၉။ Barcode / Camera Scanner၊ Notification၊ မြန်မာအမှတ်စာရင်း & ကန်တင်းမီနူး',
+    icon: ShieldCheck,
+    audience: 'Owner, Operator, Teacher, Staff',
+    summary: 'ဖုန်း/တက်ဘလက်ပေါ်တွင် Barcode ထုတ်ခြင်း၊ ကင်မရာဖြင့် Scan ဖတ်ခြင်း၊ Print ပြန်ထွက်ခြင်းနှင့် မြန်မာသင်ရိုး Report Card တို့ကို အဆင်ပြေစွာ သုံးနိုင်ရန် လမ်းညွှန်ဖြစ်ပါသည်။',
+    steps: [
+      'Barcode & Camera Scanner: Students / Library / Uniform POS / Gate Pass / Attendance / Canteen တို့တွင် "Barcode PNG" ဖြင့် ပုံသိမ်းနိုင်ပြီး "Camera Scan" ခလုတ်နှိပ်၍ ကင်မရာ (သို့မဟုတ်) ဓာတ်ပုံ / USB Scanner ဖြင့် စကင်ဖတ်နိုင်ပါသည်။',
+      'Print / Report Card & Back ခလုတ်: Print နှိပ်ပါက App အတွင်း Preview မျက်နှာပြင် ပွင့်လာမည်ဖြစ်ပြီး ဘယ်ဘက်အပေါ် "← ပြန်ထွက်မည် (Back)" ခလုတ် (သို့မဟုတ် ဖုန်း Back ခလုတ်) ဖြင့် အလွယ်တကူ ပြန်ထွက်နိုင်ပါသည်။',
+      'အပေါ်ဘား Notification: ညာဘက်အပေါ် ခေါင်းလောင်းပုံ → "အပေါ်ဘား Notification ဖွင့် / စမ်းသပ်မည်" ကို နှိပ်၍ Permission ဖွင့်ထားပေးပါ။',
+      'မြန်မာနိုင်ငံ သင်ရိုး Report Card: IGCSE / IB / KG အပြင် "မြန်မာနိုင်ငံ အခြေခံပညာ သင်ရိုး" ဖြင့် KG–Grade 12 (STEAMS-1/2/Arts) ဘာသာရပ်များကို 1-Click ထည့်သွင်း၍ ဂုဏ်ထူး (80+) အလိုအလျောက် တွက်ချက်နိုင်ပြီး စိတ်ကြိုက် ဘာသာရပ်များ ထည့်/ပြင်/ဖျက် နိုင်ပါသည်။',
+      'ကန်တင်းမီနူး & နေ့စဉ်စာရင်း: "မီနူး & နေ့စဉ်စာရင်း" Tab တွင် အစားအသောက်များ ထည့်/ပြင်/ဖျက် နိုင်ပြီး နေ့စဉ်မီနူးကို တင်လိုပါက တင်နိုင်သလို မတင်ဘဲလည်း ပိတ်ထားနိုင်ပါသည်။',
+      'Role & လုပ်ပိုင်ခွင့်များ (RBAC): Owner နှင့် ခွင့်ပြုခံ Operator သည် Settings → "Role & လုပ်ပိုင်ခွင့်များ (RBAC)" တွင် ဝန်ထမ်း Role အလိုက် လုပ်ပိုင်ခွင့် အဖွင့်/အပိတ်နှင့် Role/Permission အသစ်များ ထပ်တိုးနိုင်ပါသည်။'
+    ],
+    tips: [
+      'ဆရာ/ဆရာမ အသစ်ထည့်သွင်းချိန်တွင် HR & Payroll ၌ အတန်း (Grade/Section) နှင့် ဘာသာရပ်ကို တစ်ပါတည်း တွဲဖက်သတ်မှတ်ပေးနိုင်ပါသည်။'
+    ]
   }
 ];
 
@@ -173,7 +192,19 @@ export default function UserGuidePage() {
         </div>
         <button
           type="button"
-          onClick={() => window.print()}
+          onClick={() => {
+            const body = filtered.map((sec) => `
+              <div style="border:1px solid #cbd5e1;border-radius:10px;padding:14px;margin-bottom:14px;">
+                <h2 style="margin:0 0 6px;color:#1e1b4b;font-size:15px;">${sec.title}</h2>
+                <p style="font-size:11px;color:#475569;margin:0 0 8px;"><b>သက်ဆိုင်သူ:</b> ${sec.audience}</p>
+                <p style="font-size:12px;margin:0 0 8px;">${sec.summary}</p>
+                <ol style="font-size:12px;line-height:1.6;padding-left:18px;margin:0;">
+                  ${sec.steps.map((st) => `<li>${st}</li>`).join('')}
+                </ol>
+              </div>
+            `).join('');
+            openPrintPreview({ title: 'User-Guide-Book', htmlBody: body, paperSize: 'a4' });
+          }}
           className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center gap-2 shadow print:hidden"
         >
           <Printer className="w-4 h-4" /> လမ်းညွှန် Print / PDF ထုတ်မည်

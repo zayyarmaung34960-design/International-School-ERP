@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { ShoppingBag, Plus, Minus, Trash2, Printer, QrCode, RefreshCw, Tag, CheckCircle2 } from 'lucide-react';
+import { ShoppingBag, Plus, Minus, Trash2, Printer, QrCode, Camera, RefreshCw, Tag, CheckCircle2, Download } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMoney, safeInt } from '../utils/guardrails';
-import { normalizeScannerInput } from '../utils/barcode';
+import { normalizeScannerInput, codesMatch, downloadBarcodePng } from '../utils/barcode';
+import CameraScannerModal from '../components/CameraScannerModal';
 import { printUniformReceipt, printBarcodeSticker } from '../utils/printEngine';
 import { upsertUniformItem, checkoutUniformSale, processUniformSizeExchange } from '../services/phase2Service';
 import Modal from '../components/Modal';
@@ -11,6 +12,7 @@ export default function UniformPosPage() {
   const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
   const [tab, setTab] = useState('pos');
   const [scanCode, setScanCode] = useState('');
+  const [showScanner, setShowScanner] = useState(false);
   const [cart, setCart] = useState([]);
   const [selectedStudentId, setSelectedStudentId] = useState('');
   const [payMethod, setPayMethod] = useState('KBZPay (KPay)');
@@ -56,7 +58,7 @@ export default function UniformPosPage() {
     e.preventDefault();
     const code = normalizeScannerInput(scanCode);
     if (!code) return;
-    const foundSale = sales.find((s) => s.receiptNo.toUpperCase() === code);
+    const foundSale = sales.find((s) => codesMatch(code, s.receiptNo));
     if (foundSale) {
       setExchangeSale(foundSale);
       setExchangeOldId(foundSale.items?.[0]?.itemId || '');
@@ -64,7 +66,7 @@ export default function UniformPosPage() {
       setScanCode('');
       return;
     }
-    const foundItem = items.find((i) => i.sku.toUpperCase() === code);
+    const foundItem = items.find((i) => codesMatch(code, i.sku));
     if (!foundItem) showToast(`Barcode "${code}" မတွေ့ပါ`, 'error');
     else { addToCart(foundItem); showToast(`${foundItem.name} (${foundItem.size}) ထည့်ပြီး`); }
     setScanCode('');
@@ -143,6 +145,7 @@ export default function UniformPosPage() {
         <form onSubmit={handleBarcodeScan} className="flex items-center gap-2 bg-slate-900 text-white px-3 py-1.5 rounded-xl">
           <QrCode className="w-4 h-4 text-amber-400" />
           <input value={scanCode} onChange={(e) => setScanCode(e.target.value)} placeholder="SKU သို့ ဘောင်ချာ Barcode ပစ်ဖတ်ပါ..." className="bg-transparent text-xs outline-none w-52 placeholder-slate-400" />
+          <button type="button" onClick={() => setShowScanner(true)} className="px-2 py-1 rounded-lg bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1"><Camera className="w-3.5 h-3.5" /></button>
           <button type="submit" className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-extrabold text-[11px]">Scan</button>
         </form>
       </div>
@@ -236,9 +239,14 @@ export default function UniformPosPage() {
                     <td className="p-3.5 text-right font-extrabold text-emerald-700">{formatMoney(it.priceMMK)}</td>
                     <td className="p-3.5 text-right font-bold">{it.stock}</td>
                     <td className="p-3.5 text-right">
-                      <button onClick={() => printBarcodeSticker({ schoolName: activeSchool?.name, title: it.name, subtitle: `Size ${it.size} • ${it.color}`, code: it.sku, priceText: formatMoney(it.priceMMK) })} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1">
-                        <Tag className="w-3.5 h-3.5" /> Sticker ထုတ်
-                      </button>
+                      <div className="inline-flex gap-1.5">
+                        <button onClick={() => printBarcodeSticker({ schoolName: activeSchool?.name, title: it.name, subtitle: `Size ${it.size} • ${it.color}`, code: it.sku, priceText: formatMoney(it.priceMMK) })} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1">
+                          <Tag className="w-3.5 h-3.5" /> Sticker
+                        </button>
+                        <button onClick={async () => { const res = await downloadBarcodePng(it.sku, `sku-${it.sku}`); if (res?.ok) showToast('Barcode PNG သိမ်းပြီး'); }} className="px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1">
+                          <Download className="w-3.5 h-3.5" /> PNG
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -316,6 +324,19 @@ export default function UniformPosPage() {
           </form>
         )}
       </Modal>
+      <CameraScannerModal
+        open={showScanner}
+        onClose={() => setShowScanner(false)}
+        onDetected={(code) => {
+          setScanCode(code);
+          const foundSale = sales.find((s) => codesMatch(code, s.receiptNo));
+          if (foundSale) { setExchangeSale(foundSale); setExchangeOldId(foundSale.items?.[0]?.itemId || ''); return; }
+          const foundItem = items.find((i) => codesMatch(code, i.sku));
+          if (foundItem) { addToCart(foundItem); showToast(`${foundItem.name} ထည့်ပြီး`); }
+          else showToast(`Barcode "${code}" မတွေ့ပါ`, 'error');
+        }}
+        title="SKU / ဘောင်ချာ Barcode စကင်ဖတ်ရန်"
+      />
     </div>
   );
 }

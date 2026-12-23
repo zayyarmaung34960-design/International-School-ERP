@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Plus, QrCode, CheckCircle2, XCircle, Printer, Camera } from 'lucide-react';
+import { ShieldCheck, Plus, QrCode, CheckCircle2, XCircle, Printer, Camera, ScanLine } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { normalizeScannerInput } from '../utils/barcode';
+import { normalizeScannerInput, codesMatch } from '../utils/barcode';
+import CameraScannerModal from '../components/CameraScannerModal';
 import { compressImageToDataUrl } from '../utils/guardrails';
 import { saveMediaBlob, loadMediaBlob } from '../services/erpService';
 import { issueGuardianGatePass, verifyAndUseGatePass } from '../services/phase2Service';
@@ -12,6 +13,7 @@ import Modal from '../components/Modal';
 export default function GatePassPage() {
   const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
   const [pinLookup, setPinLookup] = useState('');
+  const [showScanner, setShowScanner] = useState(false);
   const [matchedPass, setMatchedPass] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -25,7 +27,7 @@ export default function GatePassPage() {
     e.preventDefault();
     const q = normalizeScannerInput(pinLookup);
     if (!q) return;
-    const found = passes.find((p) => p.pinCode === q || p.passCode.toUpperCase() === q);
+    const found = passes.find((p) => codesMatch(q, p.pinCode) || codesMatch(q, p.passCode));
     if (!found) { showToast(`Gate Pass / PIN "${q}" မတွေ့ပါ`, 'error'); setMatchedPass(null); return; }
     setMatchedPass(found);
     setPinLookup('');
@@ -73,6 +75,7 @@ export default function GatePassPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <input value={pinLookup} onChange={(e) => setPinLookup(e.target.value)} placeholder="6-Digit PIN (ဥပမာ 482915) သို့ PASS-xxxx Barcode..." className="flex-1 min-w-[240px] px-4 py-3 rounded-xl bg-slate-900 border border-indigo-700 text-white font-mono text-base outline-none" />
+          <button type="button" onClick={() => setShowScanner(true)} className="px-4 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-sm flex items-center gap-1.5"><ScanLine className="w-4 h-4" /> Camera Scan</button>
           <button type="submit" className="px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm flex items-center gap-1.5"><QrCode className="w-4 h-4" /> စစ်ဆေးမည်</button>
         </div>
       </form>
@@ -158,6 +161,12 @@ export default function GatePassPage() {
           </div>
         </form>
       </Modal>
+      <CameraScannerModal
+        open={showScanner}
+        onClose={() => setShowScanner(false)}
+        onDetected={(code) => { setPinLookup(code); showToast(`Pass ကုဒ် ${code} ဖတ်ပြီး — "စစ်ဆေးမည်" ကို နှိပ်ပါ`); }}
+        title="Gate Pass QR / Barcode စကင်ဖတ်ရန်"
+      />
     </div>
   );
 }

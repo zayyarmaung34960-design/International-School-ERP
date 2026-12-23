@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Search, QrCode, Camera, Trash2, Edit3, Download, ArrowUpRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { isFeatureActive } from '../config/features';
+import { isFeatureActive, hasPermission } from '../config/features';
 import {
   compressImageToDataUrl,
   formatMoney,
@@ -12,6 +12,7 @@ import {
 } from '../utils/guardrails';
 import { upsertStudent, archiveStudent, saveMediaBlob, loadMediaBlob, createLinkedUserAccount, linkStudentToExistingUser } from '../services/erpService';
 import { printStudentIdCard } from '../utils/printEngine';
+import { generateCode128Svg, downloadBarcodePng } from '../utils/barcode';
 import Avatar from '../components/Avatar';
 import Modal from '../components/Modal';
 
@@ -28,6 +29,9 @@ export default function StudentsPage() {
 
   const allowPhotos = isFeatureActive(activeSchool, 'optional_photos');
   const maskPhone = currentUser?.role === 'teacher';
+  const canManageStudents = hasPermission(activeSchool, currentUser, 'manage_students');
+  const canCreateFamily = hasPermission(activeSchool, currentUser, 'create_parent_student');
+  const [barcodeStu, setBarcodeStu] = useState(null);
 
   const emptyForm = {
     id: '',
@@ -281,7 +285,7 @@ export default function StudentsPage() {
               <ArrowUpRight className="w-4 h-4" /> Bulk Grade တိုးမည်
             </button>
           )}
-          {['owner', 'operator', 'teacher', 'receptionist'].includes(currentUser?.role) && (
+          {(canManageStudents || canCreateFamily) && (
             <button
               onClick={handleOpenAdd}
               className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
@@ -367,9 +371,16 @@ export default function StudentsPage() {
                 onClick={() => handlePrintId(stu)}
                 className="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1.5"
               >
-                <QrCode className="w-3.5 h-3.5" /> Barcode ID Card
+                <QrCode className="w-3.5 h-3.5" /> ID Card Print
               </button>
-              {['owner', 'operator', 'teacher', 'receptionist'].includes(currentUser?.role) && (
+              <button
+                onClick={() => setBarcodeStu(stu)}
+                className="px-2.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold"
+                title="Barcode ကြည့် / PNG သိမ်း"
+              >
+                Barcode
+              </button>
+              {canManageStudents && (
                 <>
                   <button
                     onClick={() => handleOpenEdit(stu)}
@@ -690,6 +701,38 @@ export default function StudentsPage() {
             </button>
           </div>
         </div>
+      </Modal>
+      {/* Inline Barcode Preview & PNG Download Modal */}
+      <Modal open={Boolean(barcodeStu)} onClose={() => setBarcodeStu(null)} title={`Barcode — ${barcodeStu?.fullName || ''}`}>
+        {barcodeStu && (
+          <div className="space-y-4 text-center">
+            <div className="p-4 rounded-2xl border-2 border-slate-200 bg-white">
+              <p className="text-xs font-extrabold text-slate-800">{barcodeStu.fullName}</p>
+              <p className="text-[11px] text-slate-500 mb-3">{barcodeStu.grade}-{barcodeStu.section}</p>
+              <div dangerouslySetInnerHTML={{ __html: generateCode128Svg(barcodeStu.studentCode, { height: 64, barWidth: 2.0 }) }} />
+            </div>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await downloadBarcodePng(barcodeStu.studentCode, `ID-${barcodeStu.studentCode}`, { label: barcodeStu.englishName || '' });
+                  if (res?.ok) showToast(`Barcode (${res.filename}) သိမ်းဆည်းပြီးပါပြီ`);
+                  else showToast('Barcode PNG သိမ်းမရပါ', 'error');
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold"
+              >
+                ⬇ Barcode PNG သိမ်းမည်
+              </button>
+              <button
+                type="button"
+                onClick={() => { setBarcodeStu(null); handlePrintId(barcodeStu); }}
+                className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold"
+              >
+                ID Card Print ကြည့်မည်
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

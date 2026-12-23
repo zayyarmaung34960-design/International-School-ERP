@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { QrCode, CheckCircle2, Clock, XCircle, ShieldCheck } from 'lucide-react';
+import { QrCode, Camera, CheckCircle2, Clock, XCircle, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { normalizeScannerInput } from '../utils/barcode';
+import { normalizeScannerInput, codesMatch } from '../utils/barcode';
+import CameraScannerModal from '../components/CameraScannerModal';
 import { markAttendanceRecord, saveHandoverBatch, pushNotification } from '../services/erpService';
 import { hasMedicalAlert } from '../utils/guardrails';
 import Avatar from '../components/Avatar';
@@ -10,6 +11,7 @@ export default function AttendancePage() {
   const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [scanInput, setScanInput] = useState('');
+  const [showScanner, setShowScanner] = useState(false);
 
   const cutoff = activeSchool?.config?.attendanceCutoff || '08:30';
   const students = (workspace.students || []).filter(
@@ -60,11 +62,10 @@ export default function AttendancePage() {
     await refreshData();
   };
 
-  const handleBarcodeSubmit = async (e) => {
-    e.preventDefault();
-    const code = normalizeScannerInput(scanInput);
+  const processScannedCode = async (rawCode) => {
+    const code = normalizeScannerInput(rawCode);
     if (!code) return;
-    const found = students.find((s) => s.studentCode.toUpperCase() === code);
+    const found = students.find((s) => codesMatch(code, s.studentCode) || codesMatch(code, s.id));
     if (!found) {
       showToast(`Barcode "${code}" နှင့် ကိုက်ညီသော ကျောင်းသားမတွေ့ပါ`, 'error');
       setScanInput('');
@@ -78,6 +79,11 @@ export default function AttendancePage() {
     });
     showToast(`${found.fullName} — ${computedStatus.toUpperCase()} (${nowTime}) မှတ်တမ်းတင်ပြီးပါပြီ`);
     setScanInput('');
+  };
+
+  const handleBarcodeSubmit = async (e) => {
+    e.preventDefault();
+    await processScannedCode(scanInput);
   };
 
   return (
@@ -107,8 +113,15 @@ export default function AttendancePage() {
           placeholder="ကျောင်းသား ID Barcode ပစ်ဖတ်ပါ (ဥပမာ GHIS-2026-001)..."
           className="flex-1 min-w-[220px] px-4 py-2.5 rounded-xl bg-slate-900 border border-indigo-700 text-white placeholder-indigo-300 text-sm outline-none"
         />
+        <button
+          type="button"
+          onClick={() => setShowScanner(true)}
+          className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs flex items-center gap-1.5"
+        >
+          <Camera className="w-4 h-4" /> Camera Scan
+        </button>
         <button type="submit" className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs">
-          Scan Check-In
+          Check-In
         </button>
       </form>
 
@@ -320,6 +333,12 @@ export default function AttendancePage() {
           </table>
         </div>
       </div>
+      <CameraScannerModal
+        open={showScanner}
+        onClose={() => setShowScanner(false)}
+        onDetected={processScannedCode}
+        title="ကျောင်းသား ID Barcode စကင်ဖတ်ရန်"
+      />
     </div>
   );
 }
