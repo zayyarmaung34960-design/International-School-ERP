@@ -27,8 +27,51 @@ import MakerCheckerDunningPage from './pages/MakerCheckerDunningPage';
 import SafeguardingSenPage from './pages/SafeguardingSenPage';
 import ExpatEcaVisitorAlumniPage from './pages/ExpatEcaVisitorAlumniPage';
 
+class PageErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: error?.message || String(error || 'Unexpected error') };
+  }
+  componentDidCatch(error) {
+    console.error('Page ErrorBoundary caught:', error);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="bg-white rounded-2xl border border-rose-200 p-6 shadow-sm space-y-3 text-center">
+          <h2 className="text-base font-extrabold text-rose-700">⚠️ ဤစာမျက်နှာ ဖွင့်ရာတွင် အမှားတစ်ခု ဖြစ်ပွားပါသည်</h2>
+          <p className="text-xs font-mono bg-rose-50 text-rose-800 p-3 rounded-xl break-words">{this.state.message}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, message: '' });
+                this.props.onGoHome?.();
+              }}
+              className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold"
+            >
+              ← ပင်မမျက်နှာပြင်သို့ ပြန်သွားမည်
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold"
+            >
+              App ပြန်ဖွင့်မည် (Reload)
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function MainRouter() {
-  const { currentUser, activePage, loading, setLoading, toast, showToast } = useApp();
+  const { currentUser, activePage, setActivePage, loading, setLoading, toast, showToast } = useApp();
   const [showSkip, setShowSkip] = useState(false);
 
   useEffect(() => {
@@ -77,6 +120,7 @@ function MainRouter() {
   }
 
   const isFounder = currentUser?.role === 'founder';
+  const goHome = () => setActivePage(currentUser?.role === 'parent' ? 'parent' : isFounder ? 'founder' : 'dashboard');
 
   return (
     <>
@@ -84,31 +128,33 @@ function MainRouter() {
         <LoginPage />
       ) : (
         <Layout>
-          {isFounder ? (
-            <FounderPanel />
-          ) : (
-            <>
-              {activePage === 'dashboard' && <DashboardPage />}
-              {activePage === 'students' && <StudentsPage />}
-              {activePage === 'attendance' && <AttendancePage />}
-              {activePage === 'billing' && <BillingPaymentsPage />}
-              {activePage === 'hr' && <HrPayrollPage />}
-              {activePage === 'uniform_pos' && <UniformPosPage />}
-              {activePage === 'bus_ferry' && <BusFerryPage />}
-              {activePage === 'gate_pass' && <GatePassPage />}
-              {activePage === 'canteen' && <CanteenWalletPage />}
-              {activePage === 'library' && <LibraryPage />}
-              {activePage === 'timetable' && <TimetableHomeworkPage />}
-              {activePage === 'grading' && <GradingReportPage />}
-              {activePage === 'maker_checker' && <MakerCheckerDunningPage />}
-              {activePage === 'safeguarding' && <SafeguardingSenPage />}
-              {activePage === 'expat_eca' && <ExpatEcaVisitorAlumniPage />}
-              {activePage === 'ledger' && <LedgerReportsPage />}
-              {activePage === 'parent' && <ParentPortalPage />}
-              {activePage === 'settings' && <SettingsPage />}
-              {activePage === 'user_guide' && <UserGuidePage />}
-            </>
-          )}
+          <PageErrorBoundary key={activePage} onGoHome={goHome}>
+            {isFounder ? (
+              <FounderPanel />
+            ) : (
+              <>
+                {activePage === 'dashboard' && <DashboardPage />}
+                {activePage === 'students' && <StudentsPage />}
+                {activePage === 'attendance' && <AttendancePage />}
+                {activePage === 'billing' && <BillingPaymentsPage />}
+                {activePage === 'hr' && <HrPayrollPage />}
+                {activePage === 'uniform_pos' && <UniformPosPage />}
+                {activePage === 'bus_ferry' && <BusFerryPage />}
+                {activePage === 'gate_pass' && <GatePassPage />}
+                {activePage === 'canteen' && <CanteenWalletPage />}
+                {activePage === 'library' && <LibraryPage />}
+                {activePage === 'timetable' && <TimetableHomeworkPage />}
+                {activePage === 'grading' && <GradingReportPage />}
+                {activePage === 'maker_checker' && <MakerCheckerDunningPage />}
+                {activePage === 'safeguarding' && <SafeguardingSenPage />}
+                {activePage === 'expat_eca' && <ExpatEcaVisitorAlumniPage />}
+                {activePage === 'ledger' && <LedgerReportsPage />}
+                {activePage === 'parent' && <ParentPortalPage />}
+                {activePage === 'settings' && <SettingsPage />}
+                {activePage === 'user_guide' && <UserGuidePage />}
+              </>
+            )}
+          </PageErrorBoundary>
         </Layout>
       )}
 
