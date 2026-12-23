@@ -36,7 +36,8 @@ import { isFeatureActive, hasPermission, getAllRolesForSchool } from '../config/
 import { getSubscriptionStatus } from '../utils/guardrails';
 import {
   fetchGlobalAnnouncement,
-  changeOwnPasswordLive
+  changeOwnPasswordLive,
+  markAllNotificationsRead
 } from '../services/erpService';
 import { sendTestSystemNotification } from '../services/notificationService';
 import Avatar from './Avatar';
@@ -58,6 +59,7 @@ export default function Layout({ children }) {
     setActivePage,
     logout,
     loginDemoRole,
+    refreshData,
     showToast
   } = useApp();
 
@@ -89,8 +91,11 @@ export default function Layout({ children }) {
     };
   }, []);
 
+  const myUid = currentUser?.uid || '';
   const unreadNotifs = (workspace.notifications || []).filter((n) => {
     if (n.read) return false;
+    if (myUid && Array.isArray(n.readBy) && n.readBy.includes(myUid)) return false;
+    if (myUid && n.senderUid && n.senderUid === myUid) return false;
     const targets = n.targetRoles || (n.targetRole ? [n.targetRole] : ['all']);
     return targets.includes('all') || targets.includes(role);
   });
@@ -104,6 +109,12 @@ export default function Layout({ children }) {
     navItems.push({ id: 'founder', label: t('founderPanel'), icon: Shield });
   } else if (role === 'parent') {
     navItems.push({ id: 'parent', label: t('parentPortal'), icon: Home });
+    navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
+  } else if (role === 'student') {
+    navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
+    if (isFeatureActive(activeSchool, 'timetable_homework')) navItems.push({ id: 'timetable', label: 'အချိန်ဇယား & အိမ်စာ', icon: CalendarDays });
+    if (isFeatureActive(activeSchool, 'multi_curriculum_grading')) navItems.push({ id: 'grading', label: 'မိမိ Report Card များ', icon: Award });
+    if (isFeatureActive(activeSchool, 'library_lending')) navItems.push({ id: 'library', label: 'မိမိငှားထားသော စာအုပ်', icon: BookMarked });
     navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
   } else {
     if (can('view_dashboard')) {
@@ -429,9 +440,24 @@ export default function Layout({ children }) {
                   </button>
                   {showNotifs && (
                     <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 z-50 space-y-2">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
                         <span className="text-xs font-extrabold text-slate-900">Notifications ({unreadNotifs.length})</span>
-                        <button onClick={() => setShowNotifs(false)} className="text-xs text-indigo-600 font-bold">Close</button>
+                        <div className="flex items-center gap-2">
+                          {unreadNotifs.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await markAllNotificationsRead(activeSchoolId, myUid, unreadNotifs, mode);
+                                await refreshData();
+                                showToast('အသိပေးချက်အားလုံးကို ဖတ်ပြီးအဖြစ် မှတ်သားပြီးပါပြီ');
+                              }}
+                              className="text-[11px] text-emerald-700 font-extrabold hover:underline"
+                            >
+                              ဖတ်ပြီးအဖြစ်မှတ်
+                            </button>
+                          )}
+                          <button onClick={() => setShowNotifs(false)} className="text-xs text-indigo-600 font-bold">Close</button>
+                        </div>
                       </div>
                       <button
                         type="button"
