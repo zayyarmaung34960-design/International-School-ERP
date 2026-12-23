@@ -84,6 +84,7 @@ export function ensureSchoolBucket(state, schoolId) {
       attendance: [],
       staff: [],
       leaves: [],
+      studentLeaves: [],
       payrolls: [],
       ledger: [],
       auditLogs: [], notifications: [], mediaBlobs: {},
@@ -629,7 +630,7 @@ export async function fetchAllSchoolsAndUsers(mode = 'demo', profile = null) {
   return { schools: state.schools, users: state.users };
 }
 
-export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'founder') {
+export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'founder', linkedStudentIds = []) {
   if (!schoolId) return null;
   if (role === 'founder' && mode === 'live') return null;
   if (mode === 'live' && isFirebaseConfigured() && db) {
@@ -646,13 +647,21 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
         );
     };
     const [
-      students, invoices, payments, attendance, staff, leaves, payrolls, ledger, auditLogs, notifications,
+      students, invoices, payments, attendance, staff, leaves, studentLeaves, payrolls, ledger, auditLogs, notifications,
       uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, dailyMenus, canteenWallets, canteenTxns,
       libraryBooks, libraryLoans, timetable, homeworks, ptcSlots,
       handoverBatches, gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
     ] = await Promise.all([
       col('students', 300), col('invoices', 200), col('payments', 200), col('attendance', 250),
-      col('staff', 150), col('leaves', 100), col('payrolls', 150), col('ledger', 200, isAdmin),
+      col('staff', 150), col('leaves', 100),
+      (['parent', 'student'].includes(role)
+        ? (Array.isArray(linkedStudentIds) && linkedStudentIds.length > 0
+            ? getDocs(query(collection(db, 'schools', schoolId, 'student_leaves'), where('studentId', 'in', linkedStudentIds.slice(0, 30)), limit(80)))
+                .then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))))
+                .catch(() => [])
+            : Promise.resolve([]))
+        : col('student_leaves', 150)),
+      col('payrolls', 150), col('ledger', 200, isAdmin),
       col('audit_logs', 100, isAdmin), col('notifications', 60),
       col('uniform_items', 150), col('uniform_sales', 150), col('bus_routes', 50), col('bus_logs', 200),
       col('gate_passes', 120), col('canteen_menu', 120), col('daily_menus', 30), col('canteen_wallets', 250), col('canteen_txns', 200),
@@ -661,7 +670,7 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
     ]);
     return {
       students: students.map(normalizeStudent), invoices: invoices.map(normalizeInvoice), payments: payments.map(normalizePayment),
-      attendance, staff, leaves, payrolls, ledger, auditLogs, notifications,
+      attendance, staff, leaves, studentLeaves, payrolls, ledger, auditLogs, notifications,
       uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, dailyMenus, canteenWallets, canteenTxns,
       libraryBooks, libraryLoans, timetable, homeworks, ptcSlots,
       handoverBatches, gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
@@ -676,6 +685,7 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
     attendance: bucket.attendance,
     staff: bucket.staff,
     leaves: bucket.leaves,
+    studentLeaves: ['parent', 'student'].includes(role) ? (bucket.studentLeaves || []).filter((lv) => (linkedStudentIds || []).includes(lv.studentId)) : (bucket.studentLeaves || []),
     payrolls: bucket.payrolls,
     ledger: bucket.ledger || [], auditLogs: bucket.auditLogs || [], notifications: bucket.notifications || [],
     uniformItems: bucket.uniformItems || [], uniformSales: bucket.uniformSales || [], busRoutes: bucket.busRoutes || [], busLogs: bucket.busLogs || [], gatePasses: bucket.gatePasses || [], canteenMenu: bucket.canteenMenu || [], dailyMenus: bucket.dailyMenus || [], canteenWallets: bucket.canteenWallets || [], canteenTxns: bucket.canteenTxns || [], libraryBooks: bucket.libraryBooks || [], libraryLoans: bucket.libraryLoans || [], timetable: bucket.timetable || [], homeworks: bucket.homeworks || [], ptcSlots: bucket.ptcSlots || [],
