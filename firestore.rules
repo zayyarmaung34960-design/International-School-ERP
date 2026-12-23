@@ -284,11 +284,57 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Student Leave Requests (Parent/Student own-child ONLY; Academic Staff approve; Nurse clearance; delete=false)
+      match /student_leaves/{leaveId} {
+        allow read: if isSchoolMemberRead(schoolId) && (
+          userDoc().role in ['owner', 'operator', 'teacher', 'receptionist', 'nurse', 'driver', 'security'] ||
+          hasCustomPerm('student_leave_approve') ||
+          hasCustomPerm('student_leave_request') ||
+          (userDoc().role in ['parent', 'student'] && resource.data.studentId in userDoc().get('linkedStudentIds', []))
+        );
+        allow create: if isSchoolMember(schoolId) && (
+          isAcademicStaff(schoolId) ||
+          hasCustomPerm('student_leave_request') ||
+          hasCustomPerm('student_leave_approve') ||
+          (
+            userDoc().role in ['parent', 'student'] &&
+            request.resource.data.studentId in userDoc().get('linkedStudentIds', []) &&
+            request.resource.data.submittedByRole == userDoc().role &&
+            request.resource.data.status == 'pending'
+          )
+        );
+        allow update: if isSchoolMember(schoolId) && (
+          isAcademicStaff(schoolId) ||
+          hasCustomPerm('student_leave_approve') ||
+          (
+            userDoc().role == 'nurse' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['returnClearanceNote', 'returnClearedAt', 'updatedAt', 'updatedAtServer'])
+          ) ||
+          (
+            userDoc().role == 'parent' &&
+            resource.data.studentId in userDoc().get('linkedStudentIds', []) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['parentConfirmed', 'parentConfirmedAt', 'parentConfirmedBy', 'parentNote', 'status', 'cancelledAt', 'cancelledBy', 'updatedAt', 'updatedAtServer']) &&
+            (
+              request.resource.data.status == resource.data.status ||
+              (request.resource.data.status == 'cancelled' && resource.data.status in ['pending', 'escalated'])
+            )
+          ) ||
+          (
+            userDoc().role == 'student' &&
+            resource.data.studentId in userDoc().get('linkedStudentIds', []) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledAt', 'cancelledBy', 'updatedAt', 'updatedAtServer']) &&
+            request.resource.data.status == 'cancelled' &&
+            resource.data.status == 'pending'
+          )
+        );
+        allow delete: if false;
+      }
+
       // Attendance & Drop-Off / Pick-Up
       match /attendance/{attId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create: if isAcademicStaff(schoolId) || isGateStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'parent');
-        allow update: if isAcademicStaff(schoolId) || isGateStaff(schoolId) || (
+        allow create: if isAcademicStaff(schoolId) || isGateStaff(schoolId) || hasCustomPerm('student_leave_approve') || (isSchoolMember(schoolId) && userDoc().role == 'parent');
+        allow update: if isAcademicStaff(schoolId) || isGateStaff(schoolId) || hasCustomPerm('student_leave_approve') || (
           isSchoolMember(schoolId) &&
           userDoc().role == 'parent' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dropOffConfirmedByParent', 'dropOffParentTime', 'pickUpConfirmedByParent', 'pickUpParentTime', 'updatedAt', 'updatedAtServer'])
