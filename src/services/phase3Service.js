@@ -11,8 +11,16 @@ import {
 import { safeInt, generateSafeCode, normalizeMyanmarText } from '../utils/guardrails';
 
 // ================= 1. MULTI-CURRICULUM GRADING (KG RUBRIC / IGCSE / IB) =================
-export function computeCurriculumGrade(score, curriculum = 'IGCSE') {
-  const n = Math.max(0, Math.min(100, Number(score) || 0));
+export function computeCurriculumGrade(score, curriculum = 'MYANMAR_NATIONAL', maxMarks = 100) {
+  const raw = Number(score) || 0;
+  const pct = maxMarks > 0 ? Math.max(0, Math.min(100, (raw / maxMarks) * 100)) : Math.max(0, Math.min(100, raw));
+  if (curriculum === 'MYANMAR_NATIONAL') {
+    if (pct >= 80) return 'A (D)';
+    if (pct >= 60) return 'B';
+    if (pct >= 40) return 'C';
+    return 'F';
+  }
+  const n = pct;
   if (curriculum === 'KG_RUBRIC') {
     if (n >= 85) return 'Mastering';
     if (n >= 65) return 'Developing';
@@ -45,20 +53,42 @@ export async function saveGradeReport(schoolId, payload, actor, mode = 'demo') {
   const exW = safeInt(payload.examWeight, 70);
   const curriculum = payload.curriculum || 'IGCSE';
 
+  const isMyanmar = curriculum === 'MYANMAR_NATIONAL';
+  const examMode = payload.examMode || (isMyanmar ? 'single_exam' : 'weighted');
   const subjects = (payload.subjects || []).map((s) => {
+    const maxMarks = safeInt(s.maxMarks, 100) || 100;
+    const passMarks = safeInt(s.passMarks, Math.round(maxMarks * 0.4));
     const cw = safeInt(s.courseworkScore, 0);
     const ex = safeInt(s.examScore, 0);
-    const finalScore = curriculum === 'KG_RUBRIC' ? cw : Math.round((cw * cwW + ex * exW) / Math.max(1, cwW + exW));
+    const finalScore =
+      curriculum === 'KG_RUBRIC'
+        ? cw
+        : examMode === 'single_exam'
+        ? Math.min(maxMarks, ex)
+        : Math.round((cw * cwW + ex * exW) / Math.max(1, cwW + exW));
+    const gradeLabel = computeCurriculumGrade(finalScore, curriculum, isMyanmar ? maxMarks : 100);
     return {
       subject: normalizeMyanmarText(s.subject),
+      maxMarks,
+      passMarks,
       courseworkScore: cw,
       examScore: ex,
       finalScore,
-      gradeLabel: computeCurriculumGrade(finalScore, curriculum)
+      passed: finalScore >= passMarks,
+      distinction: isMyanmar && finalScore >= Math.round(maxMarks * 0.8),
+      gradeLabel
     };
   });
 
-  const avg = subjects.length ? Math.round(subjects.reduce((a, b) => a + b.finalScore, 0) / subjects.length) : 0;
+  const totalObtained = subjects.reduce((a, b) => a + b.finalScore, 0);
+  const totalMax = subjects.reduce((a, b) => a + (isMyanmar ? b.maxMarks : 100), 0);
+  const averagePercent = totalMax > 0 ? Math.round((totalObtained / totalMax) * 1000) / 10 : 0;
+  const distinctionCount = subjects.filter((s) => s.distinction).length;
+  const passedAll = subjects.every((s) => s.passed);
+  const overallStanding = isMyanmar
+    ? `${totalObtained}/${totalMax} (${averagePercent}%) • ${passedAll ? 'PASS' : 'FAIL'}${distinctionCount > 0 ? ` • ${distinctionCount}D` : ''}`
+    : `${averagePercent}% — ${computeCurriculumGrade(averagePercent, curriculum)}`;
+
   const record = {
     id,
     verifyCode: payload.verifyCode || `RPT-${new Date().getFullYear()}-${payload.studentCode || id.slice(-4)}`,
@@ -68,12 +98,19 @@ export async function saveGradeReport(schoolId, payload, actor, mode = 'demo') {
     grade: payload.grade,
     campusId: payload.campusId || 'campus_ygn',
     academicYear: payload.academicYear || '2026-2027',
-    termLabel: payload.termLabel || 'Term 1',
+    termLabel: payload.termLabel || (isMyanmar ? 'နှစ်လယ်စာမေးပွဲ' : 'Term 1'),
     curriculum,
+    examMode,
     courseworkWeight: cwW,
     examWeight: exW,
     subjects,
-    overallStanding: `${avg}% — ${computeCurriculumGrade(avg, curriculum)}`,
+    totalObtained,
+    totalMax,
+    averagePercent,
+    distinctionCount,
+    passedAll,
+    rankText: normalizeMyanmarText(payload.rankText || ''),
+    overallStanding,
     teacherRemark: normalizeMyanmarText(payload.teacherRemark || ''),
     holdDueToFee: Boolean(payload.holdDueToFee),
     createdAt: payload.createdAt || new Date().toISOString()

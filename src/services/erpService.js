@@ -11,7 +11,8 @@ import {
   limit,
   where,
   serverTimestamp,
-  increment
+  increment,
+  arrayUnion
 } from 'firebase/firestore';
 import {
   GoogleAuthProvider,
@@ -25,6 +26,7 @@ import {
 import { Capacitor } from '@capacitor/core';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { auth, db, googleProvider, isFirebaseConfigured, getSecondaryAuth } from '../firebase';
+import { showStatusBarNotification } from './notificationService';
 import { createInitialDemoState } from '../data/demoSeed';
 import { buildDefaultFeatureFlags, DEFAULT_SCHOOL_CONFIG } from '../config/features';
 import {
@@ -82,7 +84,7 @@ export function ensureSchoolBucket(state, schoolId) {
       payrolls: [],
       ledger: [],
       auditLogs: [], notifications: [], mediaBlobs: {},
-      handoverBatches: [], uniformItems: [], uniformSales: [], busRoutes: [], busLogs: [], gatePasses: [], canteenMenu: [], canteenWallets: [], canteenTxns: [], libraryBooks: [], libraryLoans: [], timetable: [], homeworks: [], ptcSlots: [], gradeReports: [], makerCheckerRequests: [], securityDeposits: [], dunningLogs: [], safeguardingCases: [], senIepPlans: [], expatDocs: [], ecaClubs: [], campusVisitors: [], alumniRecords: []
+      handoverBatches: [], uniformItems: [], uniformSales: [], busRoutes: [], busLogs: [], gatePasses: [], canteenMenu: [], dailyMenus: [], canteenWallets: [], canteenTxns: [], libraryBooks: [], libraryLoans: [], timetable: [], homeworks: [], ptcSlots: [], gradeReports: [], makerCheckerRequests: [], securityDeposits: [], dunningLogs: [], safeguardingCases: [], senIepPlans: [], expatDocs: [], ecaClubs: [], campusVisitors: [], alumniRecords: []
     };
   }
   return state.bySchool[schoolId];
@@ -339,6 +341,11 @@ export async function createLinkedUserAccount({
   gmail = '',
   campusId = 'all',
   linkedStudentIds = [],
+  assignedGrades = [],
+  assignedSection = '',
+  teacherType = '',
+  assignedSubject = '',
+  customPermissions = {},
   mode = 'demo'
 }) {
   const cleanGmail = String(gmail || '').trim().toLowerCase();
@@ -387,6 +394,11 @@ export async function createLinkedUserAccount({
       schoolCode: String(schoolCode || '').toUpperCase(),
       campusId,
       linkedStudentIds,
+      assignedGrades: Array.isArray(assignedGrades) ? assignedGrades : [],
+      assignedSection: assignedSection || '',
+      teacherType: teacherType || '',
+      assignedSubject: assignedSubject || '',
+      customPermissions: customPermissions || {},
       sessionVersion: 1,
       photoBlobId: null,
       createdAt: serverTimestamp()
@@ -423,6 +435,11 @@ export async function createLinkedUserAccount({
     schoolCode: String(schoolCode || '').toUpperCase(),
     campusId,
     linkedStudentIds,
+    assignedGrades: Array.isArray(assignedGrades) ? assignedGrades : [],
+    assignedSection: assignedSection || '',
+    teacherType: teacherType || '',
+    assignedSubject: assignedSubject || '',
+    customPermissions: customPermissions || {},
     demoPassword: pw,
     sessionVersion: 1,
     photoBlobId: null,
@@ -574,7 +591,7 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
     };
     const [
       students, invoices, payments, attendance, staff, leaves, payrolls, ledger, auditLogs, notifications,
-      uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, canteenWallets, canteenTxns,
+      uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, dailyMenus, canteenWallets, canteenTxns,
       libraryBooks, libraryLoans, timetable, homeworks, ptcSlots,
       handoverBatches, gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
     ] = await Promise.all([
@@ -582,14 +599,14 @@ export async function fetchSchoolWorkspace(schoolId, mode = 'demo', role = 'foun
       col('staff', 150), col('leaves', 100), col('payrolls', 150), col('ledger', 200, isAdmin),
       col('audit_logs', 100, isAdmin), col('notifications', 60),
       col('uniform_items', 150), col('uniform_sales', 150), col('bus_routes', 50), col('bus_logs', 200),
-      col('gate_passes', 120), col('canteen_menu', 80), col('canteen_wallets', 250), col('canteen_txns', 200),
+      col('gate_passes', 120), col('canteen_menu', 120), col('daily_menus', 30), col('canteen_wallets', 250), col('canteen_txns', 200),
       col('library_books', 250), col('library_loans', 200), col('timetable', 200), col('homeworks', 120), col('ptc_slots', 120),
       col('handover_batches', 200), col('grade_reports', 200), col('maker_checker_requests', 120), col('security_deposits', 150), col('dunning_logs', 150), col('safeguarding_cases', 100, isVaultAllowed), col('sen_iep_plans', 120), col('expat_docs', 100), col('eca_clubs', 60), col('campus_visitors', 150), col('alumni_records', 200)
     ]);
     return {
       students: students.map(normalizeStudent), invoices: invoices.map(normalizeInvoice), payments: payments.map(normalizePayment),
       attendance, staff, leaves, payrolls, ledger, auditLogs, notifications,
-      uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, canteenWallets, canteenTxns,
+      uniformItems, uniformSales, busRoutes, busLogs, gatePasses, canteenMenu, dailyMenus, canteenWallets, canteenTxns,
       libraryBooks, libraryLoans, timetable, homeworks, ptcSlots,
       handoverBatches, gradeReports, makerCheckerRequests, securityDeposits, dunningLogs, safeguardingCases, senIepPlans, expatDocs, ecaClubs, campusVisitors, alumniRecords
     };
@@ -642,9 +659,7 @@ export async function appendAuditLog(schoolId, { action, actorName, actorRole, s
 
 export async function pushNotification(schoolId, { title, body, targetRoles = ['owner', 'operator'] }, mode = 'demo') {
   try {
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      new Notification(title || 'International School ERP', { body: body || '' });
-    }
+    showStatusBarNotification({ title: title || 'International School ERP', body: body || '' });
   } catch {}
   const note = {
     id: generateSafeCode('NTF'),
@@ -1388,5 +1403,16 @@ export async function requestBrowserNotificationPermission() {
     return await Notification.requestPermission();
   } catch {
     return 'denied';
+  }
+}
+
+export async function saveUserFcmToken(uid, token, mode = 'demo') {
+  if (!uid || !token) return;
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        fcmTokens: arrayUnion(String(token))
+      });
+    } catch {}
   }
 }

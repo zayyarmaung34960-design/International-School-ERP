@@ -711,3 +711,100 @@ export async function bookPtcSlot(schoolId, slot, { parentName, studentName }, m
     targetRoles: ['teacher', 'owner', 'operator', 'parent']
   }, mode);
 }
+
+// ================= CANTEEN MENU CRUD & OPTIONAL DAILY MENU BOARD =================
+export async function upsertCanteenMenuItem(schoolId, itemData, actor, mode = 'demo') {
+  const id = itemData.id || generateSafeCode('CM');
+  const record = {
+    id,
+    name: normalizeMyanmarText(itemData.name),
+    category: itemData.category || 'Lunch',
+    priceMMK: safeInt(itemData.priceMMK, 2000),
+    allergens: Array.isArray(itemData.allergens)
+      ? itemData.allergens
+      : String(itemData.allergens || '').split(',').map((s) => s.trim()).filter(Boolean),
+    available: itemData.available !== false,
+    isDailySpecial: Boolean(itemData.isDailySpecial),
+    note: normalizeMyanmarText(itemData.note || ''),
+    isArchived: Boolean(itemData.isArchived),
+    updatedAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'canteen_menu', id), {
+      ...record,
+      updatedAtServer: serverTimestamp()
+    }, { merge: true });
+  } else {
+    const state = loadDemoDB();
+    const bucket = ensureSchoolBucket(state, schoolId);
+    bucket.canteenMenu = bucket.canteenMenu || [];
+    const idx = bucket.canteenMenu.findIndex((x) => x.id === id);
+    if (idx >= 0) bucket.canteenMenu[idx] = record;
+    else bucket.canteenMenu.unshift(record);
+    saveDemoDB(state);
+  }
+  await appendAuditLog(schoolId, {
+    action: itemData.id ? 'CANTEEN_ITEM_UPDATED' : 'CANTEEN_ITEM_ADDED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `${record.name} (${record.priceMMK.toLocaleString()} MMK)`
+  }, mode);
+  return record;
+}
+
+export async function deleteCanteenMenuItem(schoolId, itemId, actor, mode = 'demo') {
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await updateDoc(doc(db, 'schools', schoolId, 'canteen_menu', itemId), {
+      isArchived: true,
+      updatedAtServer: serverTimestamp()
+    });
+  } else {
+    const state = loadDemoDB();
+    const bucket = ensureSchoolBucket(state, schoolId);
+    const target = (bucket.canteenMenu || []).find((x) => x.id === itemId);
+    if (target) target.isArchived = true;
+    saveDemoDB(state);
+  }
+  await appendAuditLog(schoolId, {
+    action: 'CANTEEN_ITEM_ARCHIVED',
+    actorName: actor?.fullName,
+    actorRole: actor?.role,
+    summary: `Archived canteen menu item ${itemId}`
+  }, mode);
+}
+
+export async function publishDailyCanteenMenu(schoolId, payload, actor, mode = 'demo') {
+  const dateStr = payload.date || new Date().toISOString().slice(0, 10);
+  const record = {
+    id: dateStr,
+    date: dateStr,
+    published: Boolean(payload.published),
+    note: normalizeMyanmarText(payload.note || ''),
+    itemIds: Array.isArray(payload.itemIds) ? payload.itemIds : [],
+    itemsSnapshot: Array.isArray(payload.itemsSnapshot) ? payload.itemsSnapshot : [],
+    updatedBy: actor?.fullName || 'Canteen Staff',
+    updatedAt: new Date().toISOString()
+  };
+  if (mode === 'live' && isFirebaseConfigured() && db) {
+    await setDoc(doc(db, 'schools', schoolId, 'daily_menus', dateStr), {
+      ...record,
+      updatedAtServer: serverTimestamp()
+    }, { merge: true });
+  } else {
+    const state = loadDemoDB();
+    const bucket = ensureSchoolBucket(state, schoolId);
+    bucket.dailyMenus = bucket.dailyMenus || [];
+    const idx = bucket.dailyMenus.findIndex((x) => x.id === dateStr || x.date === dateStr);
+    if (idx >= 0) bucket.dailyMenus[idx] = record;
+    else bucket.dailyMenus.unshift(record);
+    saveDemoDB(state);
+  }
+  if (record.published && payload.notifyParents) {
+    await pushNotification(schoolId, {
+      title: `🍱 ယနေ့ ကန်တင်း နေ့စဉ်မီနူး (${dateStr})`,
+      body: record.note || `ယနေ့ ရရှိနိုင်သော အစားအသောက် ${record.itemsSnapshot.length} မျိုး တင်ထားပါသည်`,
+      targetRoles: ['parent', 'teacher']
+    }, mode);
+  }
+  return record;
+}
