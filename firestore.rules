@@ -10,6 +10,10 @@ service cloud.firestore {
     function userDoc() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
+    function hasCustomPerm(permKey) {
+      return ('customPermissions' in userDoc()) &&
+        userDoc().customPermissions.get(permKey, false) == true;
+    }
     function isFounder() {
       return hasUserDoc() && userDoc().role == 'founder';
     }
@@ -19,6 +23,7 @@ service cloud.firestore {
     function isSchoolWritable(schoolId) {
       return schoolData(schoolId).status != 'suspended' && schoolData(schoolId).status != 'deleted';
     }
+    // Strictly school-scoped members ONLY (App Founder has ZERO access to internal school data)
     function isSchoolMemberRead(schoolId) {
       return hasUserDoc() && userDoc().role != 'founder' && userDoc().schoolId == schoolId;
     }
@@ -35,7 +40,11 @@ service cloud.firestore {
       return isSchoolAdminRead(schoolId) && isSchoolWritable(schoolId);
     }
     function isSchoolFinanceRead(schoolId) {
-      return isSchoolMemberRead(schoolId) && userDoc().role in ['owner', 'operator', 'accountant'];
+      return isSchoolMemberRead(schoolId) && (
+        userDoc().role in ['owner', 'operator', 'accountant'] ||
+        hasCustomPerm('manage_fees') ||
+        hasCustomPerm('view_ledger')
+      );
     }
     function isSchoolFinance(schoolId) {
       return isSchoolFinanceRead(schoolId) && isSchoolWritable(schoolId);
@@ -44,7 +53,57 @@ service cloud.firestore {
       return isSchoolMemberRead(schoolId) && userDoc().role == 'owner';
     }
     function isFamilyCreator(schoolId) {
-      return isSchoolMember(schoolId) && userDoc().role in ['teacher', 'receptionist'];
+      return isSchoolMember(schoolId) && (
+        userDoc().role in ['teacher', 'receptionist'] ||
+        hasCustomPerm('create_parent_student')
+      );
+    }
+    function isAcademicStaff(schoolId) {
+      return isSchoolMember(schoolId) && (
+        userDoc().role in ['owner', 'operator', 'teacher', 'receptionist'] ||
+        hasCustomPerm('manage_students') ||
+        hasCustomPerm('manage_attendance') ||
+        hasCustomPerm('grading_manage') ||
+        hasCustomPerm('timetable_homework')
+      );
+    }
+    function isBusStaff(schoolId) {
+      return isSchoolMember(schoolId) && (
+        userDoc().role in ['owner', 'operator', 'teacher', 'driver'] ||
+        hasCustomPerm('bus_ferry')
+      );
+    }
+    function isGateStaff(schoolId) {
+      return isSchoolMember(schoolId) && (
+        userDoc().role in ['owner', 'operator', 'teacher', 'receptionist', 'security'] ||
+        hasCustomPerm('gate_pass') ||
+        hasCustomPerm('visitor_log')
+      );
+    }
+    function isCanteenStaff(schoolId) {
+      return isSchoolMember(schoolId) && (
+        userDoc().role in ['owner', 'operator', 'accountant', 'nurse'] ||
+        hasCustomPerm('canteen_pos') ||
+        hasCustomPerm('canteen_menu_manage')
+      );
+    }
+    function isUniformStaff(schoolId) {
+      return isSchoolMember(schoolId) && (
+        userDoc().role in ['owner', 'operator', 'accountant', 'receptionist'] ||
+        hasCustomPerm('uniform_pos')
+      );
+    }
+    function isLibraryStaff(schoolId) {
+      return isSchoolMember(schoolId) && (
+        userDoc().role in ['owner', 'operator', 'teacher', 'receptionist'] ||
+        hasCustomPerm('library_manage')
+      );
+    }
+    function isHrManager(schoolId) {
+      return isSchoolMember(schoolId) && (
+        userDoc().role in ['owner', 'operator', 'accountant'] ||
+        hasCustomPerm('hr_manage_staff')
+      );
     }
     function isBootstrapFounder(uid) {
       return exists(/databases/$(database)/documents/config/bootstrap) &&
@@ -94,7 +153,7 @@ service cloud.firestore {
         (isFounder() && request.resource.data.role == 'owner') ||
         (isSchoolOwner(request.resource.data.schoolId) && request.resource.data.role != 'founder') ||
         (isSchoolAdmin(request.resource.data.schoolId) && !(request.resource.data.role in ['founder', 'owner', 'operator'])) ||
-        (isSchoolFinance(request.resource.data.schoolId) && !(request.resource.data.role in ['founder', 'owner', 'operator'])) ||
+        (isHrManager(request.resource.data.schoolId) && !(request.resource.data.role in ['founder', 'owner', 'operator'])) ||
         (isFamilyCreator(request.resource.data.schoolId) && request.resource.data.role in ['parent', 'student'])
       );
       allow update: if isSignedIn() && (
@@ -111,31 +170,35 @@ service cloud.firestore {
       allow read: if isFounder() || isSchoolMemberRead(schoolId);
       allow create, delete: if isFounder();
       allow update: if isFounder() || (
-        isSchoolAdmin(schoolId) &&
+        (isSchoolAdmin(schoolId) || hasCustomPerm('manage_settings') || hasCustomPerm('manage_permissions') || hasCustomPerm('custom_subjects_manage')) &&
+        isSchoolWritable(schoolId) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'subscriptionExpiry', 'planTier', 'maxCampuses', 'schoolCode'])
       );
 
+      // Confidential Child Safeguarding Vault (Owner ONLY)
       match /safeguarding_cases/{caseId} {
         allow read: if isSchoolOwner(schoolId);
         allow create, update: if isSchoolOwner(schoolId) && isSchoolWritable(schoolId);
         allow delete: if false;
       }
 
+      // Append-only audit logs
       match /audit_logs/{logId} {
         allow read: if isSchoolFinanceRead(schoolId);
         allow create: if isSchoolMemberRead(schoolId);
         allow update, delete: if false;
       }
 
+      // Append-only financial ledger
       match /ledger/{entryId} {
         allow read: if isSchoolFinanceRead(schoolId);
-        allow create: if isSchoolFinance(schoolId);
+        allow create: if isSchoolFinance(schoolId) || isUniformStaff(schoolId) || isLibraryStaff(schoolId) || isCanteenStaff(schoolId);
         allow update, delete: if false;
       }
 
       match /invoices/{invoiceId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create, update: if isSchoolFinance(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'receptionist');
+        allow create, update: if isSchoolFinance(schoolId) || isBusStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'receptionist');
         allow delete: if false;
       }
 
@@ -168,37 +231,64 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Students & Academic records
+      match /students/{studentId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isAcademicStaff(schoolId);
+        allow delete: if false;
+      }
       match /grade_reports/{rptId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create, update: if isSchoolStaff(schoolId);
+        allow create, update: if isAcademicStaff(schoolId) || isSchoolFinance(schoolId);
+        allow delete: if false;
+      }
+      match /handover_batches/{batchId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isAcademicStaff(schoolId);
+        allow delete: if false;
+      }
+      match /timetable/{slotId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isAcademicStaff(schoolId);
+        allow delete: if false;
+      }
+      match /sen_iep_plans/{planId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isSchoolOwner(schoolId) || (isSchoolMember(schoolId) && userDoc().role in ['operator', 'teacher', 'nurse']);
         allow delete: if false;
       }
 
+      // HR, Payrolls & Leaves (Staff can only confirm OWN payroll!)
       match /staff/{staffId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create, update: if isSchoolFinance(schoolId);
+        allow create, update: if isHrManager(schoolId);
         allow delete: if false;
       }
       match /payrolls/{payrollId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create: if isSchoolFinance(schoolId);
-        allow update: if isSchoolFinance(schoolId) || (
+        allow create: if isHrManager(schoolId);
+        allow update: if isHrManager(schoolId) || (
           isSchoolStaff(schoolId) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'confirmedAt'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'confirmedAt']) &&
+          (
+            resource.data.get('staffUserId', '') == request.auth.uid ||
+            (userDoc().get('staffId', '') != '' && resource.data.get('staffId', '') == userDoc().get('staffId', ''))
+          )
         );
         allow delete: if false;
       }
       match /leaves/{leaveId} {
         allow read: if isSchoolMemberRead(schoolId);
         allow create: if isSchoolStaff(schoolId);
-        allow update: if isSchoolFinance(schoolId);
+        allow update: if isHrManager(schoolId);
         allow delete: if false;
       }
 
+      // Attendance & Drop-Off / Pick-Up
       match /attendance/{attId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create: if isSchoolStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'parent');
-        allow update: if isSchoolStaff(schoolId) || (
+        allow create: if isAcademicStaff(schoolId) || isGateStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'parent');
+        allow update: if isAcademicStaff(schoolId) || isGateStaff(schoolId) || (
           isSchoolMember(schoolId) &&
           userDoc().role == 'parent' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dropOffConfirmedByParent', 'dropOffParentTime', 'pickUpConfirmedByParent', 'pickUpParentTime', 'updatedAt', 'updatedAtServer'])
@@ -206,17 +296,51 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Gate Passes & Campus Visitors
       match /gate_passes/{passId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create: if isSchoolStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'parent' && request.resource.data.status == 'active');
-        allow update: if isSchoolStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'parent' && request.resource.data.status == 'revoked');
+        allow create: if isGateStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'parent' && request.resource.data.status == 'active');
+        allow update: if isGateStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'parent' && request.resource.data.status == 'revoked');
+        allow delete: if false;
+      }
+      match /campus_visitors/{visId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isGateStaff(schoolId);
         allow delete: if false;
       }
 
+      // Bus / Ferry Routes & Logs
+      match /bus_routes/{routeId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isBusStaff(schoolId);
+        allow delete: if false;
+      }
+      match /bus_logs/{logId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isBusStaff(schoolId);
+        allow delete: if false;
+      }
+
+      // Canteen Menu, Optional Daily Menus, Wallets & Txns
+      match /canteen_menu/{itemId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isCanteenStaff(schoolId);
+        allow delete: if false;
+      }
+      match /daily_menus/{dateId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isCanteenStaff(schoolId);
+        allow delete: if false;
+      }
+      match /canteen_txns/{txnId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isCanteenStaff(schoolId);
+        allow delete: if false;
+      }
       match /canteen_wallets/{walletId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create: if isSchoolStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'parent');
-        allow update: if isSchoolStaff(schoolId) || (
+        allow create: if isCanteenStaff(schoolId) || (isSchoolMember(schoolId) && userDoc().role == 'parent');
+        allow update: if isCanteenStaff(schoolId) || (
           isSchoolMember(schoolId) &&
           userDoc().role == 'parent' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dailyLimitMMK'])
@@ -224,10 +348,35 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Uniform POS
+      match /uniform_items/{itemId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isUniformStaff(schoolId);
+        allow delete: if false;
+      }
+      match /uniform_sales/{saleId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isUniformStaff(schoolId);
+        allow delete: if false;
+      }
+
+      // Library
+      match /library_books/{bookId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isLibraryStaff(schoolId);
+        allow delete: if false;
+      }
+      match /library_loans/{loanId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isLibraryStaff(schoolId);
+        allow delete: if false;
+      }
+
+      // Homeworks & PTC Slots
       match /homeworks/{hwId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create: if isSchoolStaff(schoolId);
-        allow update: if isSchoolStaff(schoolId) || (
+        allow create: if isAcademicStaff(schoolId);
+        allow update: if isAcademicStaff(schoolId) || (
           isSchoolMember(schoolId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completedByStudentIds'])
         );
@@ -235,12 +384,29 @@ service cloud.firestore {
       }
       match /ptc_slots/{slotId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow create: if isSchoolStaff(schoolId);
-        allow update: if isSchoolStaff(schoolId) || (
+        allow create: if isAcademicStaff(schoolId);
+        allow update: if isAcademicStaff(schoolId) || (
           isSchoolMember(schoolId) &&
           userDoc().role == 'parent' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'bookedByParent', 'studentName'])
         );
+        allow delete: if false;
+      }
+
+      // Expat Docs, ECA Clubs, Alumni
+      match /expat_docs/{docId} {
+        allow read: if isSchoolAdminRead(schoolId);
+        allow create, update: if isSchoolAdmin(schoolId);
+        allow delete: if false;
+      }
+      match /eca_clubs/{clubId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isAcademicStaff(schoolId);
+        allow delete: if false;
+      }
+      match /alumni_records/{almId} {
+        allow read: if isSchoolMemberRead(schoolId);
+        allow create, update: if isSchoolAdmin(schoolId);
         allow delete: if false;
       }
 
@@ -258,7 +424,7 @@ service cloud.firestore {
 
       match /monthly_stats/{statId} {
         allow read: if isSchoolMemberRead(schoolId);
-        allow write: if isSchoolFinance(schoolId);
+        allow write: if isSchoolFinance(schoolId) || isUniformStaff(schoolId) || isCanteenStaff(schoolId);
       }
 
       match /notifications/{notifId} {
@@ -269,9 +435,10 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Default deny for any unknown future subcollection (fail-closed security!)
       match /{subCol}/{docId} {
-        allow read: if isSchoolMemberRead(schoolId);
-        allow create, update: if isSchoolStaff(schoolId);
+        allow read: if isSchoolAdminRead(schoolId);
+        allow create, update: if isSchoolAdmin(schoolId);
         allow delete: if false;
       }
     }
