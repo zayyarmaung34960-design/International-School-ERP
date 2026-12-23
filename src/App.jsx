@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 import { AppProvider, useApp } from './context/AppContext';
 import Layout from './components/Layout';
+import PrintPreviewModal from './components/PrintPreviewModal';
+import { getActivePrintJob, closePrintPreview } from './utils/printEngine';
 import LoginPage from './pages/LoginPage';
 import FounderPanel from './pages/FounderPanel';
 import DashboardPage from './pages/DashboardPage';
@@ -24,7 +28,7 @@ import SafeguardingSenPage from './pages/SafeguardingSenPage';
 import ExpatEcaVisitorAlumniPage from './pages/ExpatEcaVisitorAlumniPage';
 
 function MainRouter() {
-  const { currentUser, activePage, loading, setLoading, toast } = useApp();
+  const { currentUser, activePage, loading, setLoading, toast, showToast } = useApp();
   const [showSkip, setShowSkip] = useState(false);
 
   useEffect(() => {
@@ -35,6 +39,25 @@ function MainRouter() {
     const timer = setTimeout(() => setShowSkip(true), 2500);
     return () => clearTimeout(timer);
   }, [loading]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let handle = null;
+    CapApp.addListener('backButton', ({ canGoBack }) => {
+      if (getActivePrintJob()) {
+        closePrintPreview();
+        return;
+      }
+      if (canGoBack) {
+        window.history.back();
+      } else {
+        CapApp.minimizeApp();
+      }
+    }).then((h) => { handle = h; }).catch(() => {});
+    return () => {
+      if (handle?.remove) handle.remove();
+    };
+  }, []);
 
   if (loading) {
     return (
@@ -88,6 +111,8 @@ function MainRouter() {
           )}
         </Layout>
       )}
+
+      <PrintPreviewModal showToast={showToast} />
 
       {toast && (
         <div

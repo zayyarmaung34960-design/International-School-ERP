@@ -31,23 +31,37 @@
   border-radius: 9999px;
 }
 
-/* Native Print Engine CSS (Guardrail #9: Crisp Myanmar Unicode Printing) */
+/* Print Root hidden on screen, rendered cleanly ONLY during print */
+#print-root {
+  display: none;
+}
+
 @media print {
-  body * {
-    visibility: hidden;
+  @page {
+    margin: 8mm;
   }
-  #print-root, #print-root * {
-    visibility: visible;
+  html, body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  #root {
+    display: none !important;
   }
   #print-root {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    background: #ffffff;
-    color: #000000;
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-family: "Noto Sans Myanmar", Inter, sans-serif !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
-  .no-print {
+  #print-root .no-print {
+    display: none !important;
+  }
+  .print\:hidden {
     display: none !important;
   }
 }
