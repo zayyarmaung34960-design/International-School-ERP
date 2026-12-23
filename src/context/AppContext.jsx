@@ -9,8 +9,10 @@ import {
   loginWithGoogleLive,
   loginWithIdPasswordLive,
   signOutGoogleNative,
-  resetDemoDatabase
+  resetDemoDatabase,
+  saveUserFcmToken
 } from '../services/erpService';
+import { requestAllNotificationPermissions, showStatusBarNotification } from '../services/notificationService';
 
 const AppContext = createContext(null);
 
@@ -31,6 +33,7 @@ const EMPTY_WORKSPACE = {
   busLogs: [],
   gatePasses: [],
   canteenMenu: [],
+  dailyMenus: [],
   canteenWallets: [],
   canteenTxns: [],
   libraryBooks: [],
@@ -70,6 +73,8 @@ export function AppProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
   const manualLoginRef = useRef(false);
+  const seenNotifIdsRef = useRef(new Set());
+  const notifInitRef = useRef(false);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type, id: Date.now() });
@@ -233,6 +238,16 @@ export function AppProvider({ children }) {
     return () => unsub();
   }, [mode, currentUser?.uid]);
 
+  // Request Native/Web Notification permission & register FCM token once signed in
+  useEffect(() => {
+    if (!currentUser?.uid || currentUser.role === 'founder') return;
+    requestAllNotificationPermissions({
+      onFcmToken: (token) => {
+        if (token) saveUserFcmToken(currentUser.uid, token, mode);
+      }
+    }).catch(() => {});
+  }, [currentUser?.uid, currentUser?.role, mode]);
+
   // Real-time Live Sync for Parent <-> Teacher -> Operator -> Owner Handover & Notifications
   useEffect(() => {
     if (mode !== 'live' || !isFirebaseConfigured() || !db || !currentUser?.uid || !currentUser?.schoolId) return;
@@ -270,13 +285,38 @@ export function AppProvider({ children }) {
       () => {}
     );
 
+    notifInitRef.current = false;
+    seenNotifIdsRef.current = new Set();
     const unsubNotif = onSnapshot(
       query(collection(db, 'schools', scId, 'notifications'), limit(30)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
           .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        if (!notifInitRef.current) {
+          list.forEach((n) => seenNotifIdsRef.current.add(n.id));
+          notifInitRef.current = true;
+        } else {
+          list.forEach((n) => {
+            if (!seenNotifIdsRef.current.has(n.id)) {
+              seenNotifIdsRef.current.add(n.id);
+              const targets = n.targetRoles || (n.targetRole ? [n.targetRole] : ['all']);
+              if (!n.read && (targets.includes('all') || targets.includes(currentUser.role))) {
+                showStatusBarNotification({ title: n.title, body: n.body });
+              }
+            }
+          });
+        }
         setWorkspace((prev) => ({ ...prev, notifications: list }));
+      },
+      () => {}
+    );
+
+    const unsubDailyMenu = onSnapshot(
+      query(collection(db, 'schools', scId, 'daily_menus'), limit(14)),
+      (snap) => {
+        const dm = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setWorkspace((prev) => ({ ...prev, dailyMenus: dm }));
       },
       () => {}
     );
@@ -285,6 +325,7 @@ export function AppProvider({ children }) {
       unsubAtt();
       unsubHb();
       unsubNotif();
+      unsubDailyMenu();
     };
   }, [mode, currentUser?.uid, currentUser?.schoolId, currentUser?.role]);
 
