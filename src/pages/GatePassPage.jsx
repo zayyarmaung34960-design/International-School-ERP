@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { ShieldCheck, Plus, QrCode, CheckCircle2, XCircle, Printer, Camera, ScanLine } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { normalizeScannerInput, codesMatch } from '../utils/barcode';
+import { getEffectiveHardwareConfig } from '../utils/hardwareConfig';
+import { useGlobalBarcodeScanner } from '../hooks/useGlobalBarcodeScanner';
 import CameraScannerModal from '../components/CameraScannerModal';
 import { compressImageToDataUrl } from '../utils/guardrails';
 import { saveMediaBlob, loadMediaBlob } from '../services/erpService';
@@ -21,7 +23,7 @@ export default function GatePassPage() {
   const byCampus = (arr = []) => (activeCampusId === 'all' ? arr : arr.filter((x) => x.campusId === activeCampusId));
   const students = byCampus(workspace.students).filter((s) => !s.isArchived);
   const passes = byCampus(workspace.gatePasses);
-  const [form, setForm] = useState({ studentId: '', guardianName: '', relation: 'Grandparent / Driver', guardianPhone: '', validDate: new Date().toISOString().slice(0, 10), note: '' });
+  const [form, setForm] = useState({ studentId: '', guardianName: '', relation: 'Grandparent / Driver', guardianPhone: '', validDate: getLocalDateStr(), note: '' });
 
   const handleLookup = (e) => {
     e.preventDefault();
@@ -38,7 +40,7 @@ export default function GatePassPage() {
     const stu = students.find((s) => s.id === form.studentId);
     if (!stu) return;
     const photoBlobId = photoPreview ? await saveMediaBlob(activeSchoolId, photoPreview, mode) : null;
-    const created = await issueGuardianGatePass(activeSchoolId, { ...form, studentId: stu.id, studentName: stu.fullName, grade: stu.grade, campusId: stu.campusId, photoBlobId }, currentUser, mode);
+    const created = await issueGuardianGatePass(activeSchoolId, { ...form, studentId: stu.id, studentCode: stu.studentCode, studentName: stu.fullName, grade: stu.grade, campusId: stu.campusId, photoBlobId }, currentUser, mode);
     await refreshData();
     setShowCreate(false);
     setPhotoPreview(null);
@@ -51,6 +53,9 @@ export default function GatePassPage() {
     setMatchedPass(null);
     showToast(decision === 'use' ? '✅ စစ်ဆေးအတည်ပြုပြီး ကလေးလွှဲပေးပြီးပါပြီ (မိဘထံ Alert ပို့ပြီး)' : '❌ Gate Pass ကို ပယ်ဖျက်ပြီးပါပြီ');
   };
+
+  const hwScanner = getEffectiveHardwareConfig(activeSchool).scanner;
+  useGlobalBarcodeScanner({ scannerCfg: hwScanner, enabled: !showScanner && !showIssueModal, onScan: (code) => { setPinLookup(code); showToast(`Pass ကုဒ် ${code} ဖတ်ပြီး — "စစ်ဆေးမည်" ကို နှိပ်ပါ`); } });
 
   const handlePrintPass = async (pass) => {
     const photoDataUrl = pass.photoBlobId ? await loadMediaBlob(activeSchoolId, pass.photoBlobId, mode) : null;
@@ -162,6 +167,7 @@ export default function GatePassPage() {
         </form>
       </Modal>
       <CameraScannerModal
+        scannerCfg={hwScanner}
         open={showScanner}
         onClose={() => setShowScanner(false)}
         onDetected={(code) => { setPinLookup(code); showToast(`Pass ကုဒ် ${code} ဖတ်ပြီး — "စစ်ဆေးမည်" ကို နှိပ်ပါ`); }}

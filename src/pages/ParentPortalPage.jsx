@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isFeatureActive } from '../config/features';
-import { formatMoney, copyToClipboard, compressImageToDataUrl, hasMedicalAlert } from '../utils/guardrails';
+import { formatMoney, copyToClipboard, compressImageToDataUrl, hasMedicalAlert, getLocalDateStr, getLocalTimeStr } from '../utils/guardrails';
 import { markAttendanceRecord, submitPaymentProof, saveMediaBlob, loadMediaBlob, pushNotification } from '../services/erpService';
 import {
   issueGuardianGatePass,
@@ -29,7 +29,7 @@ import Modal from '../components/Modal';
 
 export default function ParentPortalPage() {
   const { activeSchool, activeSchoolId, workspace, currentUser, mode, refreshData, showToast } = useApp();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateStr();
   const [tab, setTab] = useState('overview'); // 'overview' | 'gatepass' | 'bus_canteen' | 'academics'
   const [payInv, setPayInv] = useState(null);
   const [receiptPreview, setReceiptPreview] = useState(null);
@@ -44,6 +44,8 @@ export default function ParentPortalPage() {
 
   // Gate Pass Modal State
   const [showGateModal, setShowGateModal] = useState(false);
+  const [limitTarget, setLimitTarget] = useState(null);
+  const [limitValue, setLimitValue] = useState('10000');
   const [gpPhoto, setGpPhoto] = useState(null);
   const [gpForm, setGpForm] = useState({
     studentId: '',
@@ -72,7 +74,7 @@ export default function ParentPortalPage() {
   const myReports = (workspace.gradeReports || []).filter((r) => myChildIds.has(r.studentId));
 
   const handleConfirmSync = async (child, field) => {
-    const nowTime = new Date().toTimeString().slice(0, 5);
+    const nowTime = getLocalTimeStr();
     const existing = (workspace.attendance || []).find((a) => a.date === today && a.studentId === child.id) || {};
     const timeField = field === 'dropOffConfirmedByParent' ? 'dropOffParentTime' : 'pickUpParentTime';
     await markAttendanceRecord(
@@ -212,6 +214,12 @@ export default function ParentPortalPage() {
       {/* TAB 1: OVERVIEW (Drop-off/Pick-up & Tuition) */}
       {tab === 'overview' && (
         <div className="space-y-5">
+          {myChildren.length === 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-1">
+              <p className="text-sm font-extrabold text-amber-900">ချိတ်ဆက်ထားသော ကျောင်းသားအကောင့် မတွေ့သေးပါ</p>
+              <p className="text-xs text-amber-800">သက်ဆိုင်ရာ အတန်းပိုင်ဆရာ/ဆရာမ သို့မဟုတ် ကျောင်းရုံးခန်းထံ မိမိ၏ Gmail / ဖုန်းနံပါတ်နှင့် ကလေး ID ကို ချိတ်ဆက်ပေးရန် အကြောင်းကြားပါ။</p>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {myChildren.map((child) => {
               const att = (workspace.attendance || []).find((a) => a.date === today && a.studentId === child.id);
@@ -386,14 +394,7 @@ export default function ParentPortalPage() {
                     <div className="text-right">
                       <p className="text-base font-extrabold text-emerald-700">{formatMoney(w.balanceMMK)}</p>
                       <button
-                        onClick={async () => {
-                          const val = window.prompt(`${c.fullName} တစ်နေ့ကန်တင်းသုံးစွဲခွင့် (MMK):`, String(w.dailyLimitMMK));
-                          if (val && Number(val) > 0) {
-                            await updateCanteenDailyLimit(activeSchoolId, c, Number(val), mode);
-                            await refreshData();
-                            showToast('Daily Limit ပြင်ဆင်ပြီးပါပြီ');
-                          }
-                        }}
+                        onClick={() => { setLimitTarget(c); setLimitValue(String(w.dailyLimitMMK || 10000)); }}
                         className="text-indigo-700 font-bold hover:underline"
                       >
                         Limit ပြင်မည်
@@ -558,6 +559,17 @@ export default function ParentPortalPage() {
             <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">One-Time PIN ထုတ်မည်</button>
           </div>
         </form>
+      </Modal>
+      <Modal open={Boolean(limitTarget)} onClose={() => setLimitTarget(null)} title={`တစ်နေ့ ကန်တင်းသုံးစွဲခွင့် — ${limitTarget?.fullName || ''}`}>
+        {limitTarget && (
+          <form onSubmit={async (e) => { e.preventDefault(); const num = Number(limitValue); if (!num || num <= 0) return showToast('ငွေပမာဏ မှန်ကန်စွာ ဖြည့်ပါ', 'error'); await updateCanteenDailyLimit(activeSchoolId, limitTarget, num, mode); await refreshData(); setLimitTarget(null); showToast('Daily Limit ပြင်ဆင်ပြီးပါပြီ'); }} className="space-y-3">
+            <input type="number" required min="500" value={limitValue} onChange={(e) => setLimitValue(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border text-sm font-bold" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setLimitTarget(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-extrabold">သိမ်းမည်</button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { BookOpen, Plus, QrCode, Camera, RotateCcw, Tag, AlertCircle, Download } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMoney, safeInt } from '../utils/guardrails';
-import { normalizeScannerInput, codesMatch, downloadBarcodePng } from '../utils/barcode';
+import { normalizeScannerInput, codesMatch, downloadBarcodePng, validateBarcodeValue } from '../utils/barcode';
+import { getEffectiveHardwareConfig } from '../utils/hardwareConfig';
+import { useGlobalBarcodeScanner } from '../hooks/useGlobalBarcodeScanner';
+import { hasPermission } from '../config/features';
 import CameraScannerModal from '../components/CameraScannerModal';
 import { printBarcodeSticker } from '../utils/printEngine';
 import { upsertLibraryBook, borrowLibraryBook, returnLibraryBook } from '../services/phase2Service';
@@ -25,7 +28,11 @@ export default function LibraryPage() {
   const byCampus = (arr = []) => (activeCampusId === 'all' ? arr : arr.filter((x) => x.campusId === activeCampusId));
   const students = byCampus(workspace.students).filter((s) => !s.isArchived);
   const books = byCampus(workspace.libraryBooks).filter((b) => !b.isArchived);
-  const loans = byCampus(workspace.libraryLoans);
+  const isStudent = currentUser?.role === 'student';
+  const myIds = Array.isArray(currentUser?.linkedStudentIds) ? currentUser.linkedStudentIds : [];
+  const canManageLib = !isStudent && hasPermission(activeSchool, currentUser, 'library_manage');
+  const hwScanner = getEffectiveHardwareConfig(activeSchool).scanner;
+  const loans = byCampus(workspace.libraryLoans).filter((l) => !isStudent || myIds.includes(l.studentId));
   const dailyFine = safeInt(activeSchool?.config?.libraryDailyFineMMK, 500);
   const loanDays = safeInt(activeSchool?.config?.libraryDefaultLoanDays, 7);
 
@@ -53,8 +60,11 @@ export default function LibraryPage() {
     showToast(fineMMK > 0 ? `ပြန်အပ်ပြီး (Overdue ${overdueDays} ရက် • ဒဏ်ကြေး ${formatMoney(fineMMK)} Ledger ထဲထည့်ပြီး)` : 'စာအုပ်ပြန်အပ် မှတ်တမ်းတင်ပြီးပါပြီ');
   };
 
+  useGlobalBarcodeScanner({ scannerCfg: hwScanner, enabled: canManageLib && !scanTarget, onScan: (code) => { if (students.some((s) => codesMatch(code, s.studentCode))) { setStudentScan(code); showToast(`ကျောင်းသား ID: ${code}`); } else { setBookScan(code); showToast(`စာအုပ် Barcode: ${code}`); } } });
+
   const handleSaveBook = async (e) => {
     e.preventDefault();
+    if (bookForm.barcode && bookForm.barcode.trim()) { const chk = validateBarcodeValue(bookForm.barcode.trim(), 'CODE128'); if (!chk.ok) return showToast(chk.warning, 'error'); }
     await upsertLibraryBook(activeSchoolId, { ...bookForm, campusId: activeCampusId === 'all' ? activeSchool?.campuses?.[0]?.id || 'campus_ygn' : activeCampusId }, currentUser, mode);
     await refreshData();
     setShowAddBook(false);
@@ -69,10 +79,10 @@ export default function LibraryPage() {
           <h1 className="text-xl font-extrabold text-slate-900">Barcode စာကြည့်တိုက်နှင့် စာအုပ်ငှား/အပ်စနစ်</h1>
           <p className="text-xs text-slate-500">ငှားရမ်းရက်: {loanDays} ရက် • ရက်ကျော်ဒဏ်ကြေး: {formatMoney(dailyFine)} / ရက်</p>
         </div>
-        <button onClick={() => setShowAddBook(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5"><Plus className="w-4 h-4" /> စာအုပ်သစ် ထည့်မည်</button>
+        {canManageLib && <button onClick={() => setShowAddBook(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5"><Plus className="w-4 h-4" /> စာအုပ်သစ် ထည့်မည်</button>}
       </div>
 
-      <form onSubmit={handleQuickBorrow} className="bg-slate-900 text-white p-4 rounded-2xl shadow grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+      {canManageLib && <form onSubmit={handleQuickBorrow} className="bg-slate-900 text-white p-4 rounded-2xl shadow grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
         <div className="md:col-span-5 flex items-center gap-2">
           <QrCode className="w-4 h-4 text-amber-400 shrink-0" />
           <input list="lib-students" value={studentScan} onChange={(e) => setStudentScan(e.target.value)} placeholder="၁။ ကျောင်းသား ID Scan/ရွေးပါ (GHIS-2026-001)" className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs text-white" />
@@ -90,7 +100,7 @@ export default function LibraryPage() {
           </button>
         </div>
         <button type="submit" className="md:col-span-2 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs">စာအုပ်ငှားမည်</button>
-      </form>
+      </form>}
 
       <div className="flex gap-2">
         <button onClick={() => setTab('loans')} className={`px-4 py-2 rounded-xl text-xs font-bold ${tab === 'loans' ? 'bg-indigo-700 text-white' : 'bg-white border text-slate-600'}`}>ငှားရမ်းမှတ်တမ်း & Overdue ({loans.length})</button>
@@ -115,7 +125,7 @@ export default function LibraryPage() {
                   <p className="text-xs text-slate-600">ငှားသူ: <b>{ln.studentName}</b> ({ln.studentCode}) • ငှားရက်: {ln.borrowedAt} • ပြန်အပ်ရက်: <b>{ln.dueDate}</b></p>
                   {overdue > 0 && <p className="text-xs font-bold text-rose-600 flex items-center gap-1 mt-1"><AlertCircle className="w-3.5 h-3.5" /> ရက်ကျော်ဒဏ်ကြေး: {formatMoney(fine)}</p>}
                 </div>
-                {ln.status === 'borrowed' && (
+                {canManageLib && ln.status === 'borrowed' && (
                   <button onClick={() => handleReturn(ln)} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5">
                     <RotateCcw className="w-3.5 h-3.5" /> ပြန်အပ်လက်ခံမည် {fine > 0 ? `(+${formatMoney(fine)})` : ''}
                   </button>
@@ -135,7 +145,7 @@ export default function LibraryPage() {
               <h3 className="font-extrabold text-sm text-slate-900">{bk.title}</h3>
               <p className="text-xs text-slate-500">{bk.author} • {bk.category}</p>
               <div className="flex gap-2">
-                <button onClick={() => printBarcodeSticker({ schoolName: activeSchool?.name, title: bk.title, subtitle: bk.author, code: bk.barcode })} className="flex-1 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-1.5">
+                <button onClick={() => printBarcodeSticker({ school: activeSchool, schoolName: activeSchool?.name, title: bk.title, subtitle: bk.author, code: bk.barcode })} className="flex-1 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-1.5">
                   <Tag className="w-3.5 h-3.5" /> Sticker Print
                 </button>
                 <button onClick={async () => { const res = await downloadBarcodePng(bk.barcode, `book-${bk.barcode}`); if (res?.ok) showToast(`Barcode PNG သိမ်းပြီး`); }} className="px-3 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center gap-1" title="PNG သိမ်းမည်">
@@ -163,6 +173,7 @@ export default function LibraryPage() {
         </form>
       </Modal>
       <CameraScannerModal
+        scannerCfg={hwScanner}
         open={Boolean(scanTarget)}
         onClose={() => setScanTarget(null)}
         onDetected={(code) => {

@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { Bus, Plus, CheckCircle2, FileText, MapPin, Phone, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatMoney } from '../utils/guardrails';
+import { formatMoney, getLocalDateStr } from '../utils/guardrails';
 import { upsertBusRoute, recordBusBoardingStep, generateMonthlyBusInvoices } from '../services/phase2Service';
 import Modal from '../components/Modal';
 
 export default function BusFerryPage() {
   const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => getLocalDateStr());
   const [selectedRouteId, setSelectedRouteId] = useState('');
   const [showAddRoute, setShowAddRoute] = useState(false);
   const [assignRoute, setAssignRoute] = useState(null);

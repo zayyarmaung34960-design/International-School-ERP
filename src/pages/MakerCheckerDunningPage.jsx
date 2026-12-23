@@ -29,6 +29,8 @@ export default function MakerCheckerDunningPage() {
   const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
   const [tab, setTab] = useState('maker_checker'); // 'maker_checker' | 'dunning' | 'deposits' | 'executive'
   const [showNewReq, setShowNewReq] = useState(false);
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState('Not eligible');
 
   const byCampus = (arr = []) => (activeCampusId === 'all' ? arr : arr.filter((x) => x.campusId === activeCampusId));
   const requests = byCampus(workspace.makerCheckerRequests);
@@ -142,12 +144,7 @@ export default function MakerCheckerDunningPage() {
                   isChecker ? (
                     <div className="flex gap-2">
                       <button
-                        onClick={async () => {
-                          const note = window.prompt('ငြင်းပယ်ရသည့် အကြောင်းရင်း:', 'Not eligible');
-                          await decideMakerCheckerRequest(activeSchoolId, req, 'reject', note || '', currentUser, mode);
-                          await refreshData();
-                          showToast('တောင်းဆိုချက်ကို ငြင်းပယ်ပြီးပါပြီ');
-                        }}
+                        onClick={() => { setRejectTarget(req); setRejectReason('Not eligible'); }}
                         className="px-3 py-1.5 rounded-xl border border-rose-300 text-rose-700 text-xs font-bold flex items-center gap-1"
                       >
                         <XCircle className="w-3.5 h-3.5" /> Reject
@@ -361,6 +358,27 @@ export default function MakerCheckerDunningPage() {
             <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">Owner (Checker) ထံ တင်ပြမည်</button>
           </div>
         </form>
+      </Modal>
+      <Modal open={Boolean(rejectTarget)} onClose={() => setRejectTarget(null)} title="Maker-Checker ငြင်းပယ်ရသည့် အကြောင်းရင်း">
+        {rejectTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await decideMakerCheckerRequest(activeSchoolId, rejectTarget, 'reject', rejectReason.trim(), currentUser, mode);
+              await refreshData();
+              setRejectTarget(null);
+              showToast('တောင်းဆိုချက်ကို ငြင်းပယ်ပြီးပါပြီ');
+            }}
+            className="space-y-3"
+          >
+            <p className="text-xs text-slate-600">{rejectTarget.studentName} — {rejectTarget.invoiceNo}</p>
+            <input required value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="အကြောင်းရင်း ရေးသားပါ" className="w-full px-3 py-2 rounded-xl border text-sm" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setRejectTarget(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-5 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold">Reject အတည်ပြုမည်</button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

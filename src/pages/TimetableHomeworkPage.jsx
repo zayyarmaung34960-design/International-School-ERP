@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { CalendarDays, BookMarked, Clock, Plus, CheckCircle2, AlertTriangle, UserCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { upsertTimetableSlot, createHomeworkItem, createPtcSlot, bookPtcSlot } from '../services/phase2Service';
+import { getLocalDateStr } from '../utils/guardrails';
+import { hasPermission } from '../config/features';
 import Modal from '../components/Modal';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
@@ -10,7 +12,13 @@ const PERIODS = ['P1 (08:30-09:15)', 'P2 (09:20-10:05)', 'P3 (10:20-11:05)', 'P4
 export default function TimetableHomeworkPage() {
   const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
   const [tab, setTab] = useState('timetable');
-  const [selectedGrade, setSelectedGrade] = useState('Grade 3');
+  const gradeList = activeSchool?.config?.grades || ['Grade 1'];
+  const defaultGrade = gradeList[0] || 'Grade 1';
+  const isStudent = currentUser?.role === 'student';
+  const canEditTimetable = !isStudent && hasPermission(activeSchool, currentUser, 'timetable_homework');
+  const [selectedGrade, setSelectedGrade] = useState(defaultGrade);
+  const [bookingSlot, setBookingSlot] = useState(null);
+  const [bookingForm, setBookingForm] = useState({ parentName: '', studentName: '' });
   const [showAddSlot, setShowAddSlot] = useState(false);
   const [subModalSlot, setSubModalSlot] = useState(null);
   const [showAddHw, setShowAddHw] = useState(false);
@@ -22,9 +30,11 @@ export default function TimetableHomeworkPage() {
   const homeworks = byCampus(workspace.homeworks);
   const ptcSlots = byCampus(workspace.ptcSlots);
 
-  const [slotForm, setSlotForm] = useState({ grade: 'Grade 3', day: 'Mon', period: PERIODS[0], subject: '', teacherId: staff[0]?.id || '', room: 'Room 301' });
-  const [hwForm, setHwForm] = useState({ grade: 'Grade 3', subject: 'Mathematics', title: '', description: '', dueDate: new Date().toISOString().slice(0, 10) });
-  const [ptcForm, setPtcForm] = useState({ teacherName: staff[0]?.fullName || currentUser?.fullName || 'Teacher', grade: 'Grade 3', date: new Date().toISOString().slice(0, 10), timeSlot: '09:30 - 09:45' });
+  const [slotForm, setSlotForm] = useState({ grade: defaultGrade, day: 'Mon', period: PERIODS[0], subject: '', teacherId: staff[0]?.id || '', room: 'Room 301' });
+  const [hwForm, setHwForm] = useState({ grade: defaultGrade, subject: 'Mathematics', title: '', description: '', dueDate: getLocalDateStr() });
+  const [ptcForm, setPtcForm] = useState({ teacherName: staff[0]?.fullName || currentUser?.fullName || 'Teacher', grade: defaultGrade, date: getLocalDateStr(), timeSlot: '09:30 - 09:45' });
+
+  useEffect(() => { if (gradeList.length > 0 && !gradeList.includes(selectedGrade)) setSelectedGrade(gradeList[0]); }, [activeSchool?.id, activeSchool?.config?.grades]);
 
   const getTeacherAvailability = (day, period, excludeSlotId = '') => {
     const busyNames = new Set(
@@ -58,7 +68,7 @@ export default function TimetableHomeworkPage() {
     await createHomeworkItem(activeSchoolId, { ...hwForm, campusId: activeCampusId === 'all' ? activeSchool?.campuses?.[0]?.id || 'campus_ygn' : activeCampusId }, currentUser, mode);
     await refreshData();
     setShowAddHw(false);
-    setHwForm({ grade: 'Grade 3', subject: 'Mathematics', title: '', description: '', dueDate: new Date().toISOString().slice(0, 10) });
+    setHwForm({ grade: defaultGrade, subject: 'Mathematics', title: '', description: '', dueDate: getLocalDateStr() });
     showToast('အိမ်စာတင်ပြီး မိဘများထံ Notification ပို့ပြီးပါပြီ');
   };
 
@@ -78,9 +88,9 @@ export default function TimetableHomeworkPage() {
           <p className="text-xs text-slate-500">အစားထိုးဆရာ အချိန်မထပ်အောင် Auto-Check • နေ့စဉ်အိမ်စာ • မိဘ-ဆရာ တွေ့ဆုံပွဲ ၁၅ မိနစ်စာ Slot</p>
         </div>
         <div className="flex gap-2">
-          {tab === 'timetable' && <button onClick={() => setShowAddSlot(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1"><Plus className="w-4 h-4" /> အချိန်ဇယားထည့်</button>}
-          {tab === 'homework' && <button onClick={() => setShowAddHw(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1"><Plus className="w-4 h-4" /> အိမ်စာအသစ်တင်</button>}
-          {tab === 'ptc' && <button onClick={() => setShowAddPtc(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1"><Plus className="w-4 h-4" /> PTC Slot ဖွင့်မည်</button>}
+          {canEditTimetable && tab === 'timetable' && <button onClick={() => setShowAddSlot(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1"><Plus className="w-4 h-4" /> အချိန်ဇယားထည့်</button>}
+          {canEditTimetable && tab === 'homework' && <button onClick={() => setShowAddHw(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1"><Plus className="w-4 h-4" /> အိမ်စာအသစ်တင်</button>}
+          {canEditTimetable && tab === 'ptc' && <button onClick={() => setShowAddPtc(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1"><Plus className="w-4 h-4" /> PTC Slot ဖွင့်မည်</button>}
         </div>
       </div>
 
@@ -117,9 +127,11 @@ export default function TimetableHomeworkPage() {
                 <h3 className="font-extrabold text-base text-slate-900">{slot.subject}</h3>
                 <p className="text-xs text-slate-600">ပင်မဆရာ: <b>{slot.teacherName}</b></p>
                 {slot.substituteTeacherName && <p className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">🔄 အစားထိုးဆရာ: {slot.substituteTeacherName}</p>}
-                <button onClick={() => setSubModalSlot(slot)} className="w-full py-2 rounded-xl border border-indigo-300 text-indigo-700 hover:bg-indigo-50 text-xs font-bold flex items-center justify-center gap-1.5">
-                  <UserCheck className="w-3.5 h-3.5" /> အားလပ်ဆရာ စစ်၍ အစားထိုးချမည်
-                </button>
+                {canEditTimetable && (
+                  <button onClick={() => setSubModalSlot(slot)} className="w-full py-2 rounded-xl border border-indigo-300 text-indigo-700 hover:bg-indigo-50 text-xs font-bold flex items-center justify-center gap-1.5">
+                    <UserCheck className="w-3.5 h-3.5" /> အားလပ်ဆရာ စစ်၍ အစားထိုးချမည်
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -157,7 +169,7 @@ export default function TimetableHomeworkPage() {
               {slot.status === 'booked' ? (
                 <p className="text-xs text-emerald-700 font-bold flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> {slot.bookedByParent} ({slot.studentName})</p>
               ) : (
-                <button onClick={async () => { const pName = window.prompt('မိဘအမည် ထည့်ပါ:', currentUser?.fullName || ''); const sName = window.prompt('ကျောင်းသားအမည် ထည့်ပါ:', ''); if (pName && sName) { await bookPtcSlot(activeSchoolId, slot, { parentName: pName, studentName: sName }, mode); await refreshData(); showToast('PTC Slot Booking အတည်ပြုပြီးပါပြီ'); } }} className="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Booking ယူမည်</button>
+                <button onClick={() => { setBookingSlot(slot); setBookingForm({ parentName: currentUser?.fullName || '', studentName: '' }); }} className="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Booking ယူမည်</button>
               )}
             </div>
           ))}
@@ -229,6 +241,18 @@ export default function TimetableHomeworkPage() {
             <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold">Open Slot</button>
           </div>
         </form>
+      </Modal>
+      <Modal open={Boolean(bookingSlot)} onClose={() => setBookingSlot(null)} title="PTC တွေ့ဆုံချိန် Booking ယူရန်">
+        {bookingSlot && (
+          <form onSubmit={async (e) => { e.preventDefault(); if (!bookingForm.parentName.trim() || !bookingForm.studentName.trim()) return showToast('မိဘအမည် နှင့် ကျောင်းသားအမည် ဖြည့်ပါ', 'error'); await bookPtcSlot(activeSchoolId, bookingSlot, bookingForm, mode); await refreshData(); setBookingSlot(null); showToast('PTC Slot Booking အတည်ပြုပြီးပါပြီ'); }} className="space-y-3">
+            <input required placeholder="မိဘအမည် *" value={bookingForm.parentName} onChange={(e) => setBookingForm({ ...bookingForm, parentName: e.target.value })} className="w-full px-3 py-2 rounded-xl border text-sm" />
+            <input required placeholder="ကျောင်းသားအမည် *" value={bookingForm.studentName} onChange={(e) => setBookingForm({ ...bookingForm, studentName: e.target.value })} className="w-full px-3 py-2 rounded-xl border text-sm" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setBookingSlot(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">Booking အတည်ပြု</button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

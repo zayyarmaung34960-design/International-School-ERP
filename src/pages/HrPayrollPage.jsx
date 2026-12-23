@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Copy, CheckCircle2, Calendar, Camera, Wallet, Edit3 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatMoney, copyToClipboard, compressImageToDataUrl } from '../utils/guardrails';
+import { formatMoney, copyToClipboard, compressImageToDataUrl, getLocalDateStr, getLocalMonthStr } from '../utils/guardrails';
 import { getAllRolesForSchool, hasPermission } from '../config/features';
 import {
   upsertStaff,
@@ -31,8 +31,12 @@ export default function HrPayrollPage() {
     activeCampusId === 'all' ? arr : arr.filter((x) => x.campusId === activeCampusId);
 
   const staffList = byCampus(workspace.staff).filter((s) => !s.isArchived);
-  const leaves = byCampus(workspace.leaves);
-  const payrolls = byCampus(workspace.payrolls);
+  const isMyRecord = (rec) =>
+    (currentUser?.staffId && rec.staffId === currentUser.staffId) ||
+    (rec.staffUserId && rec.staffUserId === currentUser?.uid) ||
+    (currentUser?.fullName && rec.staffName && (rec.staffName === currentUser.fullName || currentUser.fullName.includes(rec.staffName)));
+  const leaves = isAdmin ? byCampus(workspace.leaves) : byCampus(workspace.leaves).filter(isMyRecord);
+  const payrolls = isAdmin ? byCampus(workspace.payrolls) : byCampus(workspace.payrolls).filter(isMyRecord);
 
   const [staffForm, setStaffForm] = useState({
     role: 'teacher',
@@ -57,14 +61,14 @@ export default function HrPayrollPage() {
   const [leaveForm, setLeaveForm] = useState({
     staffId: staffList[0]?.id || '',
     leaveType: 'Medical Leave',
-    fromDate: new Date().toISOString().slice(0, 10),
-    toDate: new Date().toISOString().slice(0, 10),
+    fromDate: getLocalDateStr(),
+    toDate: getLocalDateStr(),
     reason: '',
     substituteTeacher: ''
   });
 
   const [prForm, setPrForm] = useState({
-    monthLabel: new Date().toISOString().slice(0, 7),
+    monthLabel: getLocalMonthStr(),
     allowanceMMK: 0,
     deductionMMK: 0,
     last5Digits: '',
@@ -79,7 +83,7 @@ export default function HrPayrollPage() {
     }
     // Strip auth-only fields so plaintext password is NEVER stored in staff docs
     const { password: staffPassword, createLoginAcc, loginCode, gmail, ...cleanStaff } = staffForm;
-    await upsertStaff(activeSchoolId, { ...cleanStaff, photoBlobId }, currentUser, mode);
+    let linkedUid = cleanStaff.userId || '';
     if (!staffForm.id && createLoginAcc) {
       if (!(gmail || staffForm.phone || loginCode)) {
         showToast('ဝန်ထမ်းစာရင်းသိမ်းပြီး — Login အကောင့်ဖွင့်ရန် Gmail / ဖုန်းနံပါတ် / Code တစ်ခုခု ဖြည့်ပါ', 'error');
@@ -87,7 +91,7 @@ export default function HrPayrollPage() {
         showToast('ဝန်ထမ်းစာရင်းသိမ်းပြီး — Login Password အနည်းဆုံး ၆ လုံး ဖြည့်ရန် လိုပါသည်', 'error');
       } else {
         try {
-          await createLinkedUserAccount({
+          const createdAcc = await createLinkedUserAccount({
             schoolId: activeSchoolId,
             schoolCode: activeSchool?.schoolCode || 'INTL01',
             loginId: loginCode || staffForm.phone || gmail,
@@ -103,11 +107,14 @@ export default function HrPayrollPage() {
             assignedSubject: staffForm.role === 'teacher' ? (staffForm.assignedSubject || '') : '',
             mode
           });
+          linkedUid = createdAcc?.uid || '';
+          if (createdAcc?._aliasWarning) showToast(createdAcc._aliasWarning, 'error');
         } catch (err) {
           showToast(err?.message || 'ဝန်ထမ်း Login အကောင့် ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
         }
       }
     }
+    await upsertStaff(activeSchoolId, { ...cleanStaff, userId: linkedUid, photoBlobId }, currentUser, mode);
     await refreshData();
     setShowAddStaff(false);
     setPhotoPreview(null);
@@ -127,7 +134,7 @@ export default function HrPayrollPage() {
       activeSchoolId,
       {
         ...leaveForm,
-        staffId: st?.id || 'stf_1',
+        staffId: st?.id || currentUser?.staffId || currentUser?.uid || '',
         staffName: st?.fullName || currentUser?.fullName,
         campusId: st?.campusId || 'campus_ygn'
       },
@@ -146,6 +153,8 @@ export default function HrPayrollPage() {
       activeSchoolId,
       {
         staffId: payStaff.id,
+        staffRole: payStaff.role || 'teacher',
+        staffUserId: payStaff.userId || '',
         staffName: payStaff.fullName,
         campusId: payStaff.campusId,
         monthLabel: prForm.monthLabel,
@@ -279,7 +288,7 @@ export default function HrPayrollPage() {
                   onClick={() => {
                     setPayStaff(st);
                     setPrForm({
-                      monthLabel: new Date().toISOString().slice(0, 7),
+                      monthLabel: getLocalMonthStr(),
                       allowanceMMK: 0,
                       deductionMMK: 0,
                       last5Digits: '',
@@ -367,7 +376,7 @@ export default function HrPayrollPage() {
                   {pr.method} • Ref Last 5: <span className="font-mono font-bold text-indigo-700">***** {pr.last5Digits || '-'}</span> • Net: <b className="text-emerald-700">{formatMoney(pr.netSalaryMMK)}</b>
                 </p>
               </div>
-              {pr.status === 'pending_teacher_confirm' && (
+              {pr.status === 'pending_teacher_confirm' && (currentUser?.role === 'owner' || (currentUser?.staffId && currentUser.staffId === pr.staffId) || (pr.staffUserId && currentUser?.uid === pr.staffUserId) || (currentUser?.fullName && pr.staffName && currentUser.fullName.includes(pr.staffName))) && (
                 <button
                   onClick={async () => {
                     await confirmPayrollByTeacher(activeSchoolId, pr, 'confirmed_by_teacher', currentUser, mode);

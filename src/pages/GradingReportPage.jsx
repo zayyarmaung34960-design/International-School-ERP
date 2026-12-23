@@ -13,10 +13,15 @@ export default function GradingReportPage() {
   const [currFilter, setCurrFilter] = useState('all');
   const [showCreate, setShowCreate] = useState(false);
 
-  const canManageSubjects = hasPermission(activeSchool, currentUser, 'custom_subjects_manage');
+  const isStudent = currentUser?.role === 'student';
+  const myStudentIds = Array.isArray(currentUser?.linkedStudentIds) ? currentUser.linkedStudentIds : [];
+  const canEditGrades = !isStudent && hasPermission(activeSchool, currentUser, 'grading_manage');
+  const canHoldFee = !isStudent && (['owner', 'operator', 'accountant'].includes(currentUser?.role) || hasPermission(activeSchool, currentUser, 'manage_fees'));
+  const canManageSubjects = !isStudent && hasPermission(activeSchool, currentUser, 'custom_subjects_manage');
+  const [delSubTarget, setDelSubTarget] = useState(null);
   const byCampus = (arr = []) => (activeCampusId === 'all' ? arr : arr.filter((x) => x.campusId === activeCampusId));
   const students = byCampus(workspace.students).filter((s) => !s.isArchived);
-  const reports = byCampus(workspace.gradeReports).filter((r) => currFilter === 'all' || r.curriculum === currFilter);
+  const reports = byCampus(workspace.gradeReports).filter((r) => (currFilter === 'all' || r.curriculum === currFilter) && (!isStudent || myStudentIds.includes(r.studentId)));
   const customSubjects = Array.isArray(activeSchool?.config?.customSubjects)
     ? activeSchool.config.customSubjects
     : MYANMAR_SUBJECT_PRESETS.PRIMARY.subjects;
@@ -164,10 +169,7 @@ export default function GradingReportPage() {
     setNewSub({ id: '', name: '', maxMarks: 100, passMarks: 40, group: 'Custom' });
   };
 
-  const handleDeleteCustomSubject = async (sub) => {
-    if (!window.confirm(`"${sub.name}" ဘာသာရပ်ကို ဖျက်မည်လား?`)) return;
-    await saveCustomSubjectsList(customSubjects.filter((s) => s.id !== sub.id), 'ဘာသာရပ် ဖျက်ပြီးပါပြီ');
-  };
+  const handleDeleteCustomSubject = (sub) => setDelSubTarget(sub);
 
   const isMyanmarForm = form.curriculum === 'MYANMAR_NATIONAL';
   const isSingleExam = isMyanmarForm && form.examMode === 'single_exam';
@@ -208,9 +210,11 @@ export default function GradingReportPage() {
               <BookOpen className="w-3.5 h-3.5" /> ဘာသာရပ် စီမံရန် ({customSubjects.length})
             </button>
           )}
-          <button onClick={openCreateModal} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5">
-            <Plus className="w-4 h-4" /> Report Card ထုတ်မည်
-          </button>
+          {canEditGrades && (
+            <button onClick={openCreateModal} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5">
+              <Plus className="w-4 h-4" /> Report Card ထုတ်မည်
+            </button>
+          )}
         </div>
       </div>
 
@@ -317,10 +321,12 @@ export default function GradingReportPage() {
                   )}
 
                   <div className="flex flex-wrap justify-end gap-2 pt-1">
-                    <button onClick={() => openEditReport(rpt)} className="px-3 py-1.5 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold flex items-center gap-1">
-                      <Edit3 className="w-3.5 h-3.5" /> ပြင်မည်
-                    </button>
-                    {['owner', 'operator'].includes(currentUser?.role) && (
+                    {canEditGrades && (
+                      <button onClick={() => openEditReport(rpt)} className="px-3 py-1.5 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold flex items-center gap-1">
+                        <Edit3 className="w-3.5 h-3.5" /> ပြင်မည်
+                      </button>
+                    )}
+                    {canHoldFee && (
                       <button
                         onClick={() => handleToggleHold(rpt)}
                         className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1 ${
@@ -331,12 +337,18 @@ export default function GradingReportPage() {
                         {rpt.holdDueToFee ? 'Release Hold' : 'Fee Hold'}
                       </button>
                     )}
-                    <button
-                      onClick={() => printOfficialReportCard({ school: activeSchool, report: rpt })}
-                      className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Print / PDF ကြည့်မည်
-                    </button>
+                    {isStudent && rpt.holdDueToFee ? (
+                      <span className="px-3 py-1.5 rounded-xl bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1">
+                        <Lock className="w-3.5 h-3.5" /> ကျောင်းလခကြွေးကျန်ကြောင့် ယာယီပိတ်ထားသည်
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => printOfficialReportCard({ school: activeSchool, report: rpt })}
+                        className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Print / PDF ကြည့်မည်
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -516,6 +528,17 @@ export default function GradingReportPage() {
             </button>
           </div>
         </form>
+      </Modal>
+      <Modal open={Boolean(delSubTarget)} onClose={() => setDelSubTarget(null)} title="ဘာသာရပ် ဖျက်ရန် အတည်ပြုပါ">
+        {delSubTarget && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-700"><b>"{delSubTarget.name}"</b> ဘာသာရပ်ကို စာရင်းမှ ဖျက်မည်လား?</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDelSubTarget(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">မဖျက်ပါ</button>
+              <button type="button" onClick={async () => { await saveCustomSubjectsList(customSubjects.filter((s) => s.id !== delSubTarget.id), 'ဘာသာရပ် ဖျက်ပြီးပါပြီ'); setDelSubTarget(null); }} className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold">ဖျက်မည်</button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

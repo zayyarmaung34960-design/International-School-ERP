@@ -30,11 +30,8 @@ import {
   changeOwnPasswordLive,
   updateUserProfileRecord
 } from '../services/erpService';
-import { sendTestSystemNotification } from '../services/notificationService';
-import { triggerRawBtTestPrint, openPrintPreview } from '../utils/printEngine';
-import { normalizeScannerInput } from '../utils/barcode';
-import { downloadJsonBackup } from '../utils/guardrails';
-import CameraScannerModal from '../components/CameraScannerModal';
+import { downloadJsonBackup, getLocalDateStr } from '../utils/guardrails';
+import HardwareSettingsPanel from '../components/HardwareSettingsPanel';
 import Modal from '../components/Modal';
 
 export default function SettingsPage() {
@@ -68,7 +65,7 @@ export default function SettingsPage() {
   const subjectOptions = (activeSchool?.config?.customSubjects || []).map((s) => s.name);
 
   const [tab, setTab] = useState('features'); // 'features' | 'config' | 'campuses' | 'users' | 'rbac' | 'hardware'
-  const [scannerTest, setScannerTest] = useState('');
+  const [confirmDel, setConfirmDel] = useState(null);
   const [newOwnPw, setNewOwnPw] = useState('');
   const [customRoleTitle, setCustomRoleTitle] = useState('');
   const [customRoleId, setCustomRoleId] = useState('');
@@ -76,8 +73,7 @@ export default function SettingsPage() {
   const [customPermKey, setCustomPermKey] = useState('');
   const [rbacRole, setRbacRole] = useState('teacher');
   const [overrideUser, setOverrideUser] = useState(null);
-  const [showTestScanner, setShowTestScanner] = useState(false);
-
+  
   const [cfg, setCfg] = useState(() => ({ ...(activeSchool?.config || {}) }));
   const [newCampus, setNewCampus] = useState({ name: '', code: '', address: '' });
   const [newBank, setNewBank] = useState({ method: 'KBZPay (KPay)', accountName: '', accountNumber: '' });
@@ -211,7 +207,7 @@ export default function SettingsPage() {
       return;
     }
     try {
-      await createLinkedUserAccount({
+      const created = await createLinkedUserAccount({
         schoolId: activeSchoolId,
         schoolCode: activeSchool.schoolCode,
         loginId: newUser.loginId.trim() || newUser.phone.trim() || newUser.gmail.trim(),
@@ -239,33 +235,36 @@ export default function SettingsPage() {
         assignedSection: 'A',
         assignedSubject: ''
       });
-      showToast('အကောင့်အသစ် ဖန်တီးပြီးပါပြီ (Gmail / Phone / Code Login ၄ မျိုးလုံးဖြင့် ဝင်နိုင်ပါသည်)');
+      if (created?._aliasWarning) showToast(created._aliasWarning, 'error');
+      else showToast('အကောင့်အသစ် ဖန်တီးပြီးပါပြီ (Gmail / Phone / Code Login ၄ မျိုးလုံးဖြင့် ဝင်နိုင်ပါသည်)');
     } catch (err) {
       showToast(err?.message || 'အကောင့်ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်', 'error');
     }
   };
 
-  const handleDeleteCustomRole = async (roleObj) => {
-    if (!window.confirm(`Role "${roleObj.label}" ကို ဖျက်မည်လား?`)) return;
-    const latest = activeSchool.config || {};
-    const nextRoles = (latest.customRoles || []).filter((r) => r.id !== roleObj.id);
-    const nextMatrix = { ...(latest.rolePermissions || {}) };
-    delete nextMatrix[roleObj.id];
-    const nextCfg = { ...latest, customRoles: nextRoles, rolePermissions: nextMatrix };
-    await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Deleted custom role ${roleObj.id}`, mode);
-    if (rbacRole === roleObj.id) setRbacRole('teacher');
-    await refreshData();
-    showToast(`Role "${roleObj.label}" ဖျက်ပြီးပါပြီ`);
-  };
+  const handleDeleteCustomRole = (roleObj) => setConfirmDel({ kind: 'role', item: roleObj });
+  const handleDeleteCustomPermission = (permObj) => setConfirmDel({ kind: 'perm', item: permObj });
 
-  const handleDeleteCustomPermission = async (permObj) => {
-    if (!window.confirm(`လုပ်ပိုင်ခွင့် "${permObj.label}" ကို ဖျက်မည်လား?`)) return;
+  const executeConfirmDel = async () => {
+    if (!confirmDel) return;
     const latest = activeSchool.config || {};
-    const nextCat = (latest.customPermissionsCatalog || []).filter((p) => p.key !== permObj.key);
-    const nextCfg = { ...latest, customPermissionsCatalog: nextCat };
-    await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Deleted custom permission ${permObj.key}`, mode);
-    await refreshData();
-    showToast(`လုပ်ပိုင်ခွင့် "${permObj.label}" ဖျက်ပြီးပါပြီ`);
+    if (confirmDel.kind === 'role') {
+      const nextRoles = (latest.customRoles || []).filter((r) => r.id !== confirmDel.item.id);
+      const nextMatrix = { ...(latest.rolePermissions || {}) };
+      delete nextMatrix[confirmDel.item.id];
+      const nextCfg = { ...latest, customRoles: nextRoles, rolePermissions: nextMatrix };
+      await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Deleted custom role ${confirmDel.item.id}`, mode);
+      if (rbacRole === confirmDel.item.id) setRbacRole('teacher');
+      await refreshData();
+      showToast(`Role "${confirmDel.item.label}" ဖျက်ပြီးပါပြီ`);
+    } else {
+      const nextCat = (latest.customPermissionsCatalog || []).filter((p) => p.key !== confirmDel.item.key);
+      const nextCfg = { ...latest, customPermissionsCatalog: nextCat };
+      await updateSchoolRecord(activeSchoolId, { config: nextCfg }, currentUser, `Deleted custom permission ${confirmDel.item.key}`, mode);
+      await refreshData();
+      showToast(`လုပ်ပိုင်ခွင့် "${confirmDel.item.label}" ဖျက်ပြီးပါပြီ`);
+    }
+    setConfirmDel(null);
   };
 
   const handleResetRbacRole = async () => {
@@ -534,7 +533,7 @@ export default function SettingsPage() {
               <button
                 type="button"
                 onClick={() => {
-                  const stamp = new Date().toISOString().slice(0, 10);
+                  const stamp = getLocalDateStr();
                   downloadJsonBackup(`${activeSchool.schoolCode || 'school'}_backup_${stamp}.json`, {
                     exportedAt: new Date().toISOString(),
                     school: activeSchool,
@@ -892,74 +891,18 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* TAB 5: HARDWARE DIAGNOSTICS */}
+      {/* TAB 5: UNIVERSAL MYANMAR PRINTER, BARCODE & SCANNER STUDIO */}
       {tab === 'hardware' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <div className="bg-white rounded-2xl border p-5 space-y-3">
-            <h3 className="font-extrabold text-sm">Thermal Printer & Notification Test</h3>
-            <p className="text-xs text-slate-500">Android RawBT App၊ Print/PDF Preview နှင့် Status-Bar Notification စမ်းသပ်ရန်</p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await sendTestSystemNotification();
-                  if (res.ok) showToast('အပေါ်ဘား Notification စမ်းသပ်ပို့ပြီးပါပြီ');
-                  else showToast('Notification ခွင့်ပြုချက် ဖွင့်ပေးပါ (Settings → Notifications)', 'error');
-                }}
-                className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5"
-              >
-                <BellRing className="w-4 h-4" /> Notification စမ်းမည်
-              </button>
-              <button
-                onClick={() => triggerRawBtTestPrint(activeSchool.name)}
-                className="px-4 py-2.5 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5"
-              >
-                <Printer className="w-4 h-4" /> RawBT Test Print
-              </button>
-              <button
-                onClick={() => openPrintPreview({
-                  title: 'Printer-Test-Sheet',
-                  barcodeCode: 'TEST-2026-ERP',
-                  htmlBody: `<div class="center"><h2>${activeSchool?.name || 'International School ERP'}</h2><p>မြန်မာ Unicode နှင့် Barcode Print စမ်းသပ်ချက် အောင်မြင်ပါသည်။</p><p>${new Date().toLocaleString()}</p></div>`
-                })}
-                className="px-4 py-2.5 rounded-xl border text-xs font-bold"
-              >
-                Print / PDF Test
-              </button>
-            </div>
-            {mode === 'demo' && (
-              <div className="pt-4 border-t">
-                <button
-                  onClick={handleResetDemo}
-                  className="px-3.5 py-2 rounded-xl border border-amber-300 text-amber-800 bg-amber-50 text-xs font-bold flex items-center gap-1.5"
-                >
-                  <RotateCcw className="w-4 h-4" /> Reset Demo Data
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="bg-white rounded-2xl border p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-extrabold text-sm">Barcode Scanner Diagnostics</h3>
-              <button type="button" onClick={() => setShowTestScanner(true)} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1">
-                <Camera className="w-3.5 h-3.5" /> Camera Scan စမ်းမည်
-              </button>
-            </div>
-            <input
-              value={scannerTest}
-              onChange={(e) => setScannerTest(e.target.value)}
-              placeholder="Barcode Scanner ဖြင့် စမ်းပစ်ကြည့်ပါ (မြန်မာဂဏန်း ၀-၉ ရိုက်စမ်းကြည့်နိုင်)..."
-              className="w-full px-3 py-2.5 rounded-xl border text-sm"
-            />
-            <div className="p-3 rounded-xl bg-slate-50 border text-xs">
-              <p className="text-slate-500">Auto-Normalized Output:</p>
-              <p className="font-mono font-extrabold text-base text-emerald-700 mt-1">
-                {normalizeScannerInput(scannerTest) || 'Waiting for scan...'}
-              </p>
-            </div>
-          </div>
-        </div>
+        <HardwareSettingsPanel
+          activeSchool={activeSchool}
+          activeSchoolId={activeSchoolId}
+          currentUser={currentUser}
+          mode={mode}
+          canEditSchoolDefault={canEditConfig}
+          refreshData={refreshData}
+          handleResetDemo={handleResetDemo}
+          showToast={showToast}
+        />
       )}
 
       {/* Per-User Custom Permission Override Modal */}
@@ -993,12 +936,18 @@ export default function SettingsPage() {
         )}
       </Modal>
 
-      <CameraScannerModal
-        open={showTestScanner}
-        onClose={() => setShowTestScanner(false)}
-        onDetected={(code) => { setScannerTest(code); showToast(`Scan အောင်မြင်: ${code}`); }}
-        title="Barcode / QR Scanner စမ်းသပ်ရန်"
-      />
+
+      <Modal open={Boolean(confirmDel)} onClose={() => setConfirmDel(null)} title="ဖျက်ရန် အတည်ပြုပါ">
+        {confirmDel && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-700"><b>"{confirmDel.item.label}"</b> ကို ဖျက်မည်လား?</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setConfirmDel(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">မဖျက်ပါ</button>
+              <button type="button" onClick={executeConfirmDel} className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold">ဖျက်မည်</button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

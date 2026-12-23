@@ -11,11 +11,11 @@ import {
   Building2
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatMoney, safeInt } from '../utils/guardrails';
+import { formatMoney, safeInt, getLocalDateStr } from '../utils/guardrails';
 
 export default function DashboardPage() {
   const { t, activeSchool, activeCampusId, workspace, setActivePage } = useApp();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateStr();
 
   const byCampus = (arr = []) =>
     activeCampusId === 'all' ? arr : arr.filter((x) => x.campusId === activeCampusId);

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { FEATURE_CATALOG } from '../config/features';
+import { getLocalDateStr } from '../utils/guardrails';
 import {
   createSchoolRecord,
   updateSchoolRecord,
@@ -33,6 +34,8 @@ export default function FounderPanel() {
   const [createError, setCreateError] = useState('');
   const [editingSchool, setEditingSchool] = useState(null);
   const [editingOwner, setEditingOwner] = useState(null);
+  const [linkOwnerSchool, setLinkOwnerSchool] = useState(null);
+  const [linkOwnerForm, setLinkOwnerForm] = useState({ fullName: '', gmail: '', phone: '', loginCode: 'owner', password: '' });
   const [featureSchool, setFeatureSchool] = useState(null);
   const [tab, setTab] = useState('active');
   const [deleteOwnerTarget, setDeleteOwnerTarget] = useState(null);
@@ -98,7 +101,7 @@ export default function FounderPanel() {
     try {
       const sc = await createSchoolRecord(form, currentUser, mode);
       try {
-        await createLinkedUserAccount({
+        const createdOw = await createLinkedUserAccount({
           schoolId: sc.id,
           schoolCode: sc.schoolCode,
           loginId: form.ownerLoginCode.trim() || 'owner',
@@ -110,6 +113,7 @@ export default function FounderPanel() {
           campusId: 'all',
           mode
         });
+        if (createdOw?._aliasWarning) showToast(createdOw._aliasWarning, 'error');
       } catch (ownerErr) {
         await refreshData();
         setCreateError(`ကျောင်းဖွင့်ပြီးသော်လည်း Owner အကောင့် ဖန်တီးရာတွင် အမှားဖြစ်ပါသည်: ${ownerErr?.message || ownerErr}`);
@@ -214,7 +218,7 @@ export default function FounderPanel() {
   const handleRenew = async (school, months) => {
     const base = new Date(school.subscriptionExpiry || new Date());
     base.setMonth(base.getMonth() + months);
-    const nextExpiry = base.toISOString().slice(0, 10);
+    const nextExpiry = getLocalDateStr(base);
     await updateSchoolRecord(
       school.id,
       { subscriptionExpiry: nextExpiry, status: 'active' },
@@ -435,7 +439,19 @@ export default function FounderPanel() {
                     </p>
                   </div>
                 ) : (
-                  <p className="text-rose-600 font-bold">Owner အကောင့် မချိတ်ဆက်ရသေးပါ</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <p className="text-rose-600 font-bold">Owner အကောင့် မချိတ်ဆက်ရသေးပါ</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLinkOwnerSchool(sc);
+                        setLinkOwnerForm({ fullName: `${sc.name} Owner`, gmail: '', phone: '', loginCode: 'owner', password: '' });
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold"
+                    >
+                      + Owner ချိတ်ဆက်မည်
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -827,6 +843,52 @@ export default function FounderPanel() {
               </button>
             </div>
           </div>
+        )}
+      </Modal>
+      <Modal open={Boolean(linkOwnerSchool)} onClose={() => setLinkOwnerSchool(null)} title={`Owner အကောင့် ချိတ်ဆက်ရန် — ${linkOwnerSchool?.name || ''}`}>
+        {linkOwnerSchool && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!linkOwnerForm.gmail.trim() && !linkOwnerForm.phone.trim()) return showToast('Gmail သို့မဟုတ် ဖုန်းနံပါတ် အနည်းဆုံး တစ်ခု ဖြည့်ပါ', 'error');
+              if ((linkOwnerForm.password || '').trim().length < 6) return showToast('Password အနည်းဆုံး ၆ လုံး ဖြည့်ပါ', 'error');
+              try {
+                const res = await createLinkedUserAccount({
+                  schoolId: linkOwnerSchool.id,
+                  schoolCode: linkOwnerSchool.schoolCode,
+                  loginId: linkOwnerForm.loginCode.trim() || 'owner',
+                  password: linkOwnerForm.password.trim(),
+                  fullName: linkOwnerForm.fullName.trim() || `${linkOwnerSchool.name} Owner`,
+                  role: 'owner',
+                  phone: linkOwnerForm.phone.trim(),
+                  gmail: linkOwnerForm.gmail.trim(),
+                  campusId: 'all',
+                  mode
+                });
+                await refreshData();
+                setLinkOwnerSchool(null);
+                if (res?._aliasWarning) showToast(res._aliasWarning, 'error');
+                else showToast(`${linkOwnerSchool.name} အတွက် Owner အကောင့် ချိတ်ဆက်ပြီးပါပြီ`);
+              } catch (err) {
+                showToast(err?.message || 'Owner အကောင့် ချိတ်မရပါ', 'error');
+              }
+            }}
+            className="space-y-3"
+          >
+            <input required placeholder="Owner အမည် *" value={linkOwnerForm.fullName} onChange={(e) => setLinkOwnerForm({ ...linkOwnerForm, fullName: e.target.value })} className="w-full px-3 py-2 rounded-xl border text-sm" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input type="email" placeholder="Owner Gmail *" value={linkOwnerForm.gmail} onChange={(e) => setLinkOwnerForm({ ...linkOwnerForm, gmail: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
+              <input type="tel" placeholder="Owner Phone *" value={linkOwnerForm.phone} onChange={(e) => setLinkOwnerForm({ ...linkOwnerForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <input placeholder="Login Code (owner)" value={linkOwnerForm.loginCode} onChange={(e) => setLinkOwnerForm({ ...linkOwnerForm, loginCode: e.target.value })} className="px-3 py-2 rounded-xl border text-sm font-mono" />
+              <input required minLength={6} type="password" placeholder="Password (6+)" value={linkOwnerForm.password} onChange={(e) => setLinkOwnerForm({ ...linkOwnerForm, password: e.target.value })} className="px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setLinkOwnerSchool(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-extrabold">Link Owner Account</button>
+            </div>
+          </form>
         )}
       </Modal>
     </div>

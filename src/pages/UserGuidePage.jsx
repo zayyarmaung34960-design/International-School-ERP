@@ -158,7 +158,8 @@ const GUIDE_SECTIONS = [
       'Role & လုပ်ပိုင်ခွင့်များ (RBAC): Owner နှင့် ခွင့်ပြုခံ Operator သည် Settings → "Role & လုပ်ပိုင်ခွင့်များ (RBAC)" တွင် ဝန်ထမ်း Role အလိုက် လုပ်ပိုင်ခွင့် အဖွင့်/အပိတ်နှင့် Role/Permission အသစ်များ ထပ်တိုးနိုင်ပါသည်။'
     ],
     tips: [
-      'ဆရာ/ဆရာမ အသစ်ထည့်သွင်းချိန်တွင် HR & Payroll ၌ အတန်း (Grade/Section) နှင့် ဘာသာရပ်ကို တစ်ပါတည်း တွဲဖက်သတ်မှတ်ပေးနိုင်ပါသည်။'
+      'ဆရာ/ဆရာမ အသစ်ထည့်သွင်းချိန်တွင် HR & Payroll ၌ အတန်း (Grade/Section) နှင့် ဘာသာရပ်ကို တစ်ပါတည်း တွဲဖက်သတ်မှတ်ပေးနိုင်ပါသည်။',
+      'Printer/Barcode/Scanner အားလုံး ချိတ်ဆက်ချိန်ညှိရန် Settings → Hardware စင်တာတွင် Xprinter (58/80mm/365B/420B), Epson, Rongta, Sunmi, PT-210, Zebra, TSC, Canon/HP/Brother A4, RawBT (Bitmap မြန်မာစာမှန်), Web Bluetooth, WebUSB, LAN/Wi-Fi IP:9100 နှင့် USB/BT/Camera Scanner များကို စက်တစ်လုံးချင်း သီးသန့် (သို့) ကျောင်းDefault အဖြစ် သိမ်းဆည်းနိုင်ပါသည်။'
     ]
   }
 ];

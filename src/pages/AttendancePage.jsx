@@ -1,19 +1,34 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { QrCode, Camera, CheckCircle2, Clock, XCircle, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { normalizeScannerInput, codesMatch } from '../utils/barcode';
 import CameraScannerModal from '../components/CameraScannerModal';
-import { markAttendanceRecord, saveHandoverBatch, pushNotification } from '../services/erpService';
-import { hasMedicalAlert } from '../utils/guardrails';
+import { markAttendanceRecord, saveHandoverBatch, pushNotification, fetchAttendanceForDate, fetchHandoverBatchesForDate } from '../services/erpService';
+import { hasMedicalAlert, getLocalDateStr, getLocalTimeStr } from '../utils/guardrails';
+import { getEffectiveHardwareConfig } from '../utils/hardwareConfig';
+import { useGlobalBarcodeScanner } from '../hooks/useGlobalBarcodeScanner';
 import { hasPermission } from '../config/features';
 import Avatar from '../components/Avatar';
 
 export default function AttendancePage() {
   const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const todayStr = getLocalDateStr();
+  const [date, setDate] = useState(todayStr);
+  const [histAtt, setHistAtt] = useState(null);
+  const [histHb, setHistHb] = useState(null);
+  const hwScanner = getEffectiveHardwareConfig(activeSchool).scanner;
   const [scanInput, setScanInput] = useState('');
   const [showScanner, setShowScanner] = useState(false);
   const [onlyMyGrades, setOnlyMyGrades] = useState(() => Array.isArray(currentUser?.assignedGrades) && currentUser.assignedGrades.length > 0);
+
+  useEffect(() => {
+    let alive = true;
+    if (!activeSchoolId || date === todayStr) { setHistAtt(null); setHistHb(null); return; }
+    Promise.all([fetchAttendanceForDate(activeSchoolId, date, mode), fetchHandoverBatchesForDate(activeSchoolId, date, mode)]).then(([aRows, hRows]) => {
+      if (alive) { setHistAtt(aRows); setHistHb(hRows); }
+    });
+    return () => { alive = false; };
+  }, [activeSchoolId, date, todayStr, mode]);
 
   const cutoff = activeSchool?.config?.attendanceCutoff || '08:30';
   const myAssignedGrades = Array.isArray(currentUser?.assignedGrades) ? currentUser.assignedGrades : [];
@@ -23,14 +38,11 @@ export default function AttendancePage() {
       (activeCampusId === 'all' || s.campusId === activeCampusId) &&
       (!onlyMyGrades || myAssignedGrades.length === 0 || myAssignedGrades.includes(s.grade))
   );
-  const attMap = new Map(
-    (workspace.attendance || [])
-      .filter((a) => a.date === date)
-      .map((a) => [a.studentId, a])
-  );
+  const sourceAtt = histAtt !== null ? histAtt : (workspace.attendance || []).filter((a) => a.date === date);
+  const attMap = new Map(sourceAtt.map((a) => [a.studentId, a]));
 
   const handleMark = async (student, status, extra = {}) => {
-    const nowTime = new Date().toTimeString().slice(0, 5);
+    const nowTime = getLocalTimeStr();
     const existing = attMap.get(student.id) || {};
     const tsPatch = { ...extra };
     if (extra.dropOffConfirmedByTeacher === true) tsPatch.dropOffTeacherTime = nowTime;
@@ -65,6 +77,7 @@ export default function AttendancePage() {
         targetRoles: ['parent', 'teacher']
       }, mode);
     }
+    if (histAtt !== null) setHistAtt(await fetchAttendanceForDate(activeSchoolId, date, mode));
     await refreshData();
   };
 
@@ -77,7 +90,7 @@ export default function AttendancePage() {
       setScanInput('');
       return;
     }
-    const nowTime = new Date().toTimeString().slice(0, 5);
+    const nowTime = getLocalTimeStr();
     const computedStatus = nowTime > cutoff ? 'late' : 'present';
     await handleMark(found, computedStatus, {
       checkInTime: nowTime,
@@ -91,6 +104,8 @@ export default function AttendancePage() {
     e.preventDefault();
     await processScannedCode(scanInput);
   };
+
+  useGlobalBarcodeScanner({ scannerCfg: hwScanner, onScan: (code) => processScannedCode(code), enabled: !showScanner });
 
   return (
     <div className="space-y-5">
@@ -147,7 +162,7 @@ export default function AttendancePage() {
       {(() => {
         const canSubmitOp = hasPermission(activeSchool, currentUser, 'submit_operator') || ['owner', 'operator'].includes(currentUser?.role);
         const canSubmitOwner = hasPermission(activeSchool, currentUser, 'submit_owner') || ['owner', 'operator'].includes(currentUser?.role);
-        const allBatches = (workspace.handoverBatches || []).filter((b) => b.date === date);
+        const allBatches = histHb !== null ? histHb : (workspace.handoverBatches || []).filter((b) => b.date === date);
         const ownerBatch = allBatches.find((b) => b.level === 'owner');
         const uniqueGrades = Array.from(new Set(students.map((s) => s.grade || 'Unassigned')));
         const submittedGrades = allBatches.filter((b) => b.level === 'operator' && b.status === 'submitted_to_operator').map((b) => b.grade);
@@ -349,6 +364,7 @@ export default function AttendancePage() {
         </div>
       </div>
       <CameraScannerModal
+        scannerCfg={hwScanner}
         open={showScanner}
         onClose={() => setShowScanner(false)}
         onDetected={processScannedCode}

@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { Utensils, Wallet, QrCode, Camera, CheckCircle2, ShieldAlert, History, Plus, Edit3, Trash2, CalendarDays } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { hasPermission } from '../config/features';
-import { formatMoney, safeInt } from '../utils/guardrails';
+import { formatMoney, safeInt, getLocalDateStr } from '../utils/guardrails';
 import { normalizeScannerInput, codesMatch } from '../utils/barcode';
+import { getEffectiveHardwareConfig } from '../utils/hardwareConfig';
+import { useGlobalBarcodeScanner } from '../hooks/useGlobalBarcodeScanner';
 import {
   topUpCanteenWallet,
   chargeCanteenPurchase,
@@ -45,6 +47,10 @@ export default function CanteenWalletPage() {
   const [selectedStudentId, setSelectedStudentId] = useState('');
   const [cart, setCart] = useState([]);
   const [topupStudent, setTopupStudent] = useState(null);
+  const [limitTarget, setLimitTarget] = useState(null);
+  const [limitVal, setLimitVal] = useState('10000');
+  const [delMenuTarget, setDelMenuTarget] = useState(null);
+  const hwScanner = getEffectiveHardwareConfig(activeSchool).scanner;
   const [topupForm, setTopupForm] = useState({ amountMMK: 30000, method: 'KBZPay (KPay)', last5Digits: '', dailyLimitMMK: 10000 });
 
   // Menu Item CRUD Modal State
@@ -54,7 +60,7 @@ export default function CanteenWalletPage() {
   });
 
   // Optional Daily Menu Board State
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateStr();
   const [dailyDate, setDailyDate] = useState(today);
   const [dailyPublished, setDailyPublished] = useState(false);
   const [dailyNote, setDailyNote] = useState('');
@@ -103,6 +109,8 @@ export default function CanteenWalletPage() {
     setScanId('');
   };
 
+  useGlobalBarcodeScanner({ scannerCfg: hwScanner, enabled: !showScanner && !showMenuModal && !topupStudent, onScan: (code) => processScanCode(code) });
+
   const handleScanStudent = (e) => {
     e.preventDefault();
     processScanCode(scanId);
@@ -125,10 +133,12 @@ export default function CanteenWalletPage() {
     if (!selectedStudent || cart.length === 0) return;
     if (cartTotal > safeInt(wallet.balanceMMK)) return showToast('Wallet လက်ကျန်ငွေ မလုံလောက်ပါ — Top-up အရင်ဖြည့်ပါ', 'error');
     if (cartTotal > remainingDaily) return showToast(`ယနေ့သုံးစွဲခွင့် ကန့်သတ်ချက် (${formatMoney(wallet.dailyLimitMMK)}) ကျော်နေပါသည်!`, 'error');
-    await chargeCanteenPurchase(activeSchoolId, { student: selectedStudent, items: cart, totalMMK: cartTotal }, currentUser, mode);
-    await refreshData();
-    setCart([]);
-    showToast(`${selectedStudent.fullName} ၏ Wallet မှ ${formatMoney(cartTotal)} နုတ်ယူပြီးပါပြီ`);
+    try {
+      await chargeCanteenPurchase(activeSchoolId, { student: selectedStudent, items: cart, totalMMK: cartTotal }, currentUser, mode);
+      await refreshData();
+      setCart([]);
+      showToast(`${selectedStudent.fullName} ၏ Wallet မှ ${formatMoney(cartTotal)} နုတ်ယူပြီးပါပြီ`);
+    } catch (err) { showToast(err?.message || 'Wallet ငွေနုတ်ရာတွင် အမှားဖြစ်ပါသည်', 'error'); }
   };
 
   const handleTopUpSubmit = async (e) => {
@@ -180,12 +190,7 @@ export default function CanteenWalletPage() {
     showToast(menuForm.id ? 'အစားအသောက် ပြင်ဆင်ပြီးပါပြီ' : 'အစားအသောက်အသစ် ထည့်သွင်းပြီးပါပြီ');
   };
 
-  const handleDeleteMenuItem = async (item) => {
-    if (!window.confirm(`"${item.name}" ကို မီနူးမှ ဖယ်ရှားမည်လား?`)) return;
-    await deleteCanteenMenuItem(activeSchoolId, item.id, currentUser, mode);
-    await refreshData();
-    showToast('အစားအသောက် ဖယ်ရှားပြီးပါပြီ');
-  };
+  const handleDeleteMenuItem = (item) => setDelMenuTarget(item);
 
   const handleSaveDailyMenu = async () => {
     const selectedItems = menu
@@ -449,7 +454,7 @@ export default function CanteenWalletPage() {
                 </div>
                 <div className="flex items-center justify-between text-xs bg-slate-50 p-2.5 rounded-xl">
                   <span>Daily Limit: <b>{formatMoney(w.dailyLimitMMK)}</b></span>
-                  <button onClick={async () => { const val = window.prompt(`${stu.fullName} တစ်နေ့သုံးစွဲခွင့် (MMK):`, String(w.dailyLimitMMK)); if (val && Number(val) > 0) { await updateCanteenDailyLimit(activeSchoolId, stu, Number(val), mode); await refreshData(); showToast('Daily Limit ပြင်ဆင်ပြီးပါပြီ'); } }} className="text-indigo-600 font-bold hover:underline">Limit ပြင်မည်</button>
+                  <button onClick={() => { setLimitTarget(stu); setLimitVal(String(w.dailyLimitMMK || 10000)); }} className="text-indigo-600 font-bold hover:underline">Limit ပြင်မည်</button>
                 </div>
                 <button onClick={() => { setTopupStudent(stu); setTopupForm({ amountMMK: 30000, method: 'KBZPay (KPay)', last5Digits: '', dailyLimitMMK: w.dailyLimitMMK }); }} className="w-full py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"><Wallet className="w-4 h-4" /> ငွေဖြည့်မည် (Top-up)</button>
               </div>
@@ -530,11 +535,34 @@ export default function CanteenWalletPage() {
       </Modal>
 
       <CameraScannerModal
+        scannerCfg={hwScanner}
         open={showScanner}
         onClose={() => setShowScanner(false)}
         onDetected={processScanCode}
         title="ကန်တင်း — ကျောင်းသား ID Barcode စကင်ဖတ်ရန်"
       />
+      <Modal open={Boolean(limitTarget)} onClose={() => setLimitTarget(null)} title={`တစ်နေ့ ကန်တင်းသုံးစွဲခွင့် — ${limitTarget?.fullName || ''}`}>
+        {limitTarget && (
+          <form onSubmit={async (e) => { e.preventDefault(); const n = Number(limitVal); if (!n || n <= 0) return showToast('ငွေပမာဏ မှန်ကန်စွာ ဖြည့်ပါ', 'error'); await updateCanteenDailyLimit(activeSchoolId, limitTarget, n, mode); await refreshData(); setLimitTarget(null); showToast('Daily Limit ပြင်ဆင်ပြီးပါပြီ'); }} className="space-y-3">
+            <input type="number" required min="500" value={limitVal} onChange={(e) => setLimitVal(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border text-sm font-bold" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setLimitTarget(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-extrabold">သိမ်းမည်</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+      <Modal open={Boolean(delMenuTarget)} onClose={() => setDelMenuTarget(null)} title="အစားအသောက် ဖယ်ရှားရန်">
+        {delMenuTarget && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-700"><b>"{delMenuTarget.name}"</b> ကို မီနူးမှ ဖယ်ရှားမည်လား?</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDelMenuTarget(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">မဖယ်ပါ</button>
+              <button type="button" onClick={async () => { await deleteCanteenMenuItem(activeSchoolId, delMenuTarget.id, currentUser, mode); await refreshData(); setDelMenuTarget(null); showToast('အစားအသောက် ဖယ်ရှားပြီးပါပြီ'); }} className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold">ဖယ်ရှားမည်</button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

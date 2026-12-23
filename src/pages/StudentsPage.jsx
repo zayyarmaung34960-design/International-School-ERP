@@ -12,7 +12,8 @@ import {
 } from '../utils/guardrails';
 import { upsertStudent, archiveStudent, saveMediaBlob, loadMediaBlob, createLinkedUserAccount, linkStudentToExistingUser } from '../services/erpService';
 import { printStudentIdCard } from '../utils/printEngine';
-import { generateCode128Svg, downloadBarcodePng } from '../utils/barcode';
+import { generateBarcodeSvg, downloadBarcodePng, validateBarcodeValue } from '../utils/barcode';
+import { getEffectiveHardwareConfig } from '../utils/hardwareConfig';
 import Avatar from '../components/Avatar';
 import Modal from '../components/Modal';
 
@@ -32,6 +33,9 @@ export default function StudentsPage() {
   const canManageStudents = hasPermission(activeSchool, currentUser, 'manage_students');
   const canCreateFamily = hasPermission(activeSchool, currentUser, 'create_parent_student');
   const [barcodeStu, setBarcodeStu] = useState(null);
+  const [barcodeFmt, setBarcodeFmt] = useState(() => getEffectiveHardwareConfig(activeSchool).barcode.idCardFormat || 'CODE128');
+  const [archiveTarget, setArchiveTarget] = useState(null);
+  const canArchiveStudents = ['owner', 'operator'].includes(currentUser?.role);
 
   const emptyForm = {
     id: '',
@@ -114,6 +118,10 @@ export default function StudentsPage() {
       }
       if (!photoPreview) blobId = null;
 
+      if (form.studentCode && form.studentCode.trim()) {
+        const chk = validateBarcodeValue(form.studentCode.trim(), 'CODE128');
+        if (!chk.ok) { showToast(chk.warning, 'error'); setSaving(false); return; }
+      }
       // Strip auth-only fields so plaintext passwords are NEVER stored in student docs
       const {
         createParentAcc, parentGmail, parentLoginCode, parentPassword,
@@ -164,6 +172,7 @@ export default function StudentsPage() {
               linkedStudentIds: [savedStudent.id],
               mode
             });
+            if (pAcc?._aliasWarning) warnings.push(pAcc._aliasWarning);
             await upsertStudent(activeSchoolId, { ...savedStudent, parentUserId: pAcc.uid }, currentUser, mode);
           } catch (err) {
             warnings.push(`မိဘအကောင့်: ${err?.message || err}`);
@@ -178,7 +187,7 @@ export default function StudentsPage() {
         const stuCode = String(studentLoginCode || savedStudent.studentCode || '').trim();
         if ((cleanStuGmail || cleanStuPhone || stuCode) && (studentPassword || '').trim().length >= 6) {
           try {
-            await createLinkedUserAccount({
+            const sAcc = await createLinkedUserAccount({
               schoolId: activeSchoolId,
               schoolCode: activeSchool?.schoolCode || 'INTL01',
               loginId: stuCode,
@@ -190,6 +199,7 @@ export default function StudentsPage() {
               linkedStudentIds: [savedStudent.id],
               mode
             });
+            if (sAcc?._aliasWarning) warnings.push(sAcc._aliasWarning);
           } catch (err) {
             warnings.push(`ကျောင်းသားအကောင့်: ${err?.message || err}`);
           }
@@ -388,18 +398,11 @@ export default function StudentsPage() {
                   >
                     <Edit3 className="w-4 h-4" />
                   </button>
-                  <button
-                    onClick={async () => {
-                      if (window.confirm(`${stu.fullName} ကို Archive (Soft Delete) လုပ်မည်လား?`)) {
-                        await archiveStudent(activeSchoolId, stu.id, currentUser, mode);
-                        await refreshData();
-                        showToast('ကျောင်းသားစာရင်းကို Archive လုပ်ပြီးပါပြီ');
-                      }
-                    }}
-                    className="p-2 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-600"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {canArchiveStudents && (
+                    <button onClick={() => setArchiveTarget(stu)} className="p-2 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-600" title="Archive (Owner/Operator Only)">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -709,13 +712,25 @@ export default function StudentsPage() {
             <div className="p-4 rounded-2xl border-2 border-slate-200 bg-white">
               <p className="text-xs font-extrabold text-slate-800">{barcodeStu.fullName}</p>
               <p className="text-[11px] text-slate-500 mb-3">{barcodeStu.grade}-{barcodeStu.section}</p>
-              <div dangerouslySetInnerHTML={{ __html: generateCode128Svg(barcodeStu.studentCode, { height: 64, barWidth: 2.0 }) }} />
+              <select value={barcodeFmt} onChange={(e) => setBarcodeFmt(e.target.value)} className="mb-3 px-3 py-1.5 rounded-lg border text-xs font-bold bg-slate-50">
+                <option value="CODE128">Code 128 (Recommended)</option>
+                <option value="CODE39">Code 39</option>
+                <option value="EAN13">EAN-13 (Digits)</option>
+                <option value="EAN8">EAN-8 (Digits)</option>
+                <option value="ITF">ITF (Digits)</option>
+                <option value="QR">QR Code (PNG Download)</option>
+              </select>
+              {barcodeFmt === 'QR' ? (
+                <p className="text-xs text-slate-600 py-4">QR Code ကို အောက်ပါ "Barcode PNG သိမ်းမည်" ဖြင့် ဒေါင်းယူနိုင်ပါသည် ({barcodeStu.studentCode})</p>
+              ) : (
+                <div dangerouslySetInnerHTML={{ __html: generateBarcodeSvg(barcodeStu.studentCode, { format: barcodeFmt, height: 64, barWidth: 1.9 }) }} />
+              )}
             </div>
             <div className="flex flex-wrap justify-center gap-2">
               <button
                 type="button"
                 onClick={async () => {
-                  const res = await downloadBarcodePng(barcodeStu.studentCode, `ID-${barcodeStu.studentCode}`, { label: barcodeStu.englishName || '' });
+                  const res = await downloadBarcodePng(barcodeStu.studentCode, `ID-${barcodeStu.studentCode}-${barcodeFmt}`, { format: barcodeFmt, label: barcodeStu.englishName || '' });
                   if (res?.ok) showToast(`Barcode (${res.filename}) သိမ်းဆည်းပြီးပါပြီ`);
                   else showToast('Barcode PNG သိမ်းမရပါ', 'error');
                 }}
@@ -730,6 +745,17 @@ export default function StudentsPage() {
               >
                 ID Card Print ကြည့်မည်
               </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+      <Modal open={Boolean(archiveTarget)} onClose={() => setArchiveTarget(null)} title="ကျောင်းသားစာရင်း Archive ပြုလုပ်ရန်">
+        {archiveTarget && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-700"><b>{archiveTarget.fullName}</b> ({archiveTarget.studentCode}) ကို Archive (Soft Delete) လုပ်မည်လား? မှတ်တမ်းဟောင်းများ မပျက်ပါ။</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setArchiveTarget(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">မလုပ်ပါ</button>
+              <button type="button" onClick={async () => { await archiveStudent(activeSchoolId, archiveTarget.id, currentUser, mode); await refreshData(); setArchiveTarget(null); showToast('ကျောင်းသားစာရင်းကို Archive လုပ်ပြီးပါပြီ'); }} className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold">Archive လုပ်မည်</button>
             </div>
           </div>
         )}
