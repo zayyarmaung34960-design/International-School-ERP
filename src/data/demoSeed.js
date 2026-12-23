@@ -1,9 +1,9 @@
 import { buildDefaultFeatureFlags, DEFAULT_SCHOOL_CONFIG } from '../config/features';
-import { buildSearchTokens } from '../utils/guardrails';
+import { buildSearchTokens, getLocalDateStr } from '../utils/guardrails';
 
 export function createInitialDemoState() {
   const schoolId = 'SCH-INTL-001';
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateStr();
   const ym = today.slice(0, 7);
 
   const schools = [
