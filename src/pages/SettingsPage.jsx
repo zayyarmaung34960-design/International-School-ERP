@@ -32,6 +32,7 @@ import {
   repairLegacySchoolData
 } from '../services/erpService';
 import { downloadJsonBackup, getLocalDateStr } from '../utils/guardrails';
+import { DEFAULT_STUDENT_LEAVE_POLICY } from '../utils/studentLeaveUtils';
 import HardwareSettingsPanel from '../components/HardwareSettingsPanel';
 import Modal from '../components/Modal';
 
@@ -159,7 +160,8 @@ export default function SettingsPage() {
       customSubjects: latest.customSubjects || cfg.customSubjects || [],
       customRoles: latest.customRoles || cfg.customRoles || [],
       customPermissionsCatalog: latest.customPermissionsCatalog || cfg.customPermissionsCatalog || [],
-      rolePermissions: latest.rolePermissions || cfg.rolePermissions || {}
+      rolePermissions: latest.rolePermissions || cfg.rolePermissions || {},
+      studentLeavePolicy: { ...DEFAULT_STUDENT_LEAVE_POLICY, ...(latest.studentLeavePolicy || {}), ...(cfg.studentLeavePolicy || {}) }
     };
     await updateSchoolRecord(
       activeSchoolId,
@@ -524,6 +526,52 @@ export default function SettingsPage() {
                   </span>
                 ))}
               </div>
+            </div>
+
+            {/* Student Leave Policy Settings */}
+            <div className="pt-3 border-t border-slate-200 space-y-2.5">
+              <h4 className="text-xs font-extrabold text-indigo-900">📝 ကျောင်းသား ခွင့်တိုင်စနစ် စည်းမျဉ်းများ (Student Leave Policy)</h4>
+              {(() => {
+                const lpCfg = { ...DEFAULT_STUDENT_LEAVE_POLICY, ...(cfg.studentLeavePolicy || {}) };
+                const setLp = (patch) => setCfg({ ...cfg, studentLeavePolicy: { ...lpCfg, ...patch } });
+                return (
+                  <div className="space-y-2.5 text-xs">
+                    <div className="flex flex-wrap gap-4 font-bold">
+                      <label className="flex items-center gap-1.5">
+                        <input disabled={!canEditConfig} type="checkbox" checked={lpCfg.allowStudentSelfRequest !== false} onChange={(e) => setLp({ allowStudentSelfRequest: e.target.checked })} />
+                        ကျောင်းသားကိုယ်တိုင် ခွင့်တိုင်ခွင့်ပြုမည်
+                      </label>
+                      <label className="flex items-center gap-1.5">
+                        <input disabled={!canEditConfig} type="checkbox" checked={lpCfg.requireParentConfirmForStudentLeave !== false} onChange={(e) => setLp({ requireParentConfirmForStudentLeave: e.target.checked })} />
+                        မိဘ သိရှိအတည်ပြုချက် လိုအပ်မည်
+                      </label>
+                      <label className="flex items-center gap-1.5">
+                        <input disabled={!canEditConfig} type="checkbox" checked={lpCfg.excludeWeekends !== false} onChange={(e) => setLp({ excludeWeekends: e.target.checked })} />
+                        စနေ/တနင်္ဂနွေ ဖယ်ရေတွက်
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500">ဆရာမ ခွင့်ပြုနိုင်ရက်</label>
+                        <input disabled={!canEditConfig} type="number" min="0" max="14" value={lpCfg.teacherMaxApproveDays} onChange={(e) => setLp({ teacherMaxApproveDays: Number(e.target.value) })} className="w-full px-2 py-1.5 rounded-lg border text-xs font-bold" />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500">ဆေးလက်မှတ်လိုရက်</label>
+                        <input disabled={!canEditConfig} type="number" min="1" max="10" value={lpCfg.medicalCertRequiredDays} onChange={(e) => setLp({ medicalCertRequiredDays: Number(e.target.value) })} className="w-full px-2 py-1.5 rounded-lg border text-xs font-bold" />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500">တစ်လ သတိပေးရက်</label>
+                        <input disabled={!canEditConfig} type="number" min="2" max="20" value={lpCfg.excessiveLeaveAlertDays} onChange={(e) => setLp({ excessiveLeaveAlertDays: Number(e.target.value) })} className="w-full px-2 py-1.5 rounded-lg border text-xs font-bold" />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500">အများဆုံး တစ်ကြိမ်ရက်</label>
+                        <input disabled={!canEditConfig} type="number" min="1" max="90" value={lpCfg.maxSingleRequestDays} onChange={(e) => setLp({ maxSingleRequestDays: Number(e.target.value) })} className="w-full px-2 py-1.5 rounded-lg border text-xs font-bold" />
+                      </div>
+                    </div>
+                    <textarea disabled={!canEditConfig} rows={2} value={lpCfg.studentLeaveNotice || ''} onChange={(e) => setLp({ studentLeaveNotice: e.target.value })} placeholder="ကျောင်းသားခွင့်တိုင်စည်းမျဉ်း အသိပေးစာ..." className="w-full px-3 py-2 rounded-xl border text-xs" />
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex flex-wrap gap-2 pt-2">

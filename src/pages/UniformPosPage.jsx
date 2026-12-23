@@ -75,7 +75,7 @@ export default function UniformPosPage() {
     setScanCode('');
   };
 
-  useGlobalBarcodeScanner({ scannerCfg: hwCfg.scanner, enabled: !showScanner && !showAddItem, onScan: (code) => { const foundSale = sales.find((s) => codesMatch(code, s.receiptNo)); if (foundSale) { setExchangeSale(foundSale); setExchangeOldId(foundSale.items?.[0]?.itemId || ''); return; } const foundItem = items.find((i) => codesMatch(code, i.sku)); if (foundItem) { addToCart(foundItem); showToast(`${foundItem.name} ထည့်ပြီး`); } else showToast(`Barcode "${code}" မတွေ့ပါ`, 'error'); } });
+  useGlobalBarcodeScanner({ scannerCfg: hwCfg.scanner, enabled: !showScanner && !showAddItem && !exchangeSale, onScan: (code) => { const foundSale = sales.find((s) => codesMatch(code, s.receiptNo)); if (foundSale) { setExchangeSale(foundSale); setExchangeOldId(foundSale.items?.[0]?.itemId || ''); return; } const foundItem = items.find((i) => codesMatch(code, i.sku)); if (foundItem) { addToCart(foundItem); showToast(`${foundItem.name} ထည့်ပြီး`); } else showToast(`Barcode "${code}" မတွေ့ပါ`, 'error'); } });
 
   const handleCheckout = async () => {
     if (cart.length === 0) return;

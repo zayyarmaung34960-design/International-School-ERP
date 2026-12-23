@@ -30,7 +30,8 @@ function daysUntil(dateStr) {
 
 export default function ExpatEcaVisitorAlumniPage() {
   const { activeSchool, activeSchoolId, activeCampusId, workspace, currentUser, mode, refreshData, showToast } = useApp();
-  const [tab, setTab] = useState('expat'); // 'expat' | 'eca' | 'visitor' | 'alumni'
+  const isAdminRole = ['owner', 'operator'].includes(currentUser?.role);
+  const [tab, setTab] = useState(() => (isAdminRole ? 'expat' : 'visitor'));
 
   const [showExpatModal, setShowExpatModal] = useState(false);
   const [showEcaModal, setShowEcaModal] = useState(false);
@@ -102,10 +103,14 @@ export default function ExpatEcaVisitorAlumniPage() {
 
       <div className="flex flex-wrap gap-2">
         {[
-          { id: 'expat', label: `Expat Visa & CPD (${expatDocs.length})`, icon: Globe2 },
-          { id: 'eca', label: `ECA / CCA Clubs (${clubs.length})`, icon: Trophy },
+          ...(isAdminRole ? [
+            { id: 'expat', label: `Expat Visa & CPD (${expatDocs.length})`, icon: Globe2 },
+            { id: 'eca', label: `ECA / CCA Clubs (${clubs.length})`, icon: Trophy }
+          ] : []),
           { id: 'visitor', label: `Visitor Pass (${visitors.filter((v) => v.status === 'on_campus').length} On Campus)`, icon: BadgeCheck },
-          { id: 'alumni', label: `Alumni & Transcripts (${alumni.length})`, icon: GraduationCap }
+          ...(isAdminRole ? [
+            { id: 'alumni', label: `Alumni & Transcripts (${alumni.length})`, icon: GraduationCap }
+          ] : [])
         ].map((t) => {
           const Icon = t.icon;
           return (

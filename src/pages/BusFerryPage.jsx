@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Bus, Plus, CheckCircle2, FileText, MapPin, Phone, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMoney, getLocalDateStr } from '../utils/guardrails';
+import { getApprovedLeaveForDate } from '../utils/studentLeaveUtils';
+import { hasPermission } from '../config/features';
 import { upsertBusRoute, recordBusBoardingStep, generateMonthlyBusInvoices } from '../services/phase2Service';
 import Modal from '../components/Modal';
 
@@ -17,6 +19,8 @@ export default function BusFerryPage() {
   const routes = byCampus(workspace.busRoutes);
   const students = byCampus(workspace.students).filter((s) => !s.isArchived);
   const logsToday = byCampus(workspace.busLogs).filter((l) => l.date === date);
+  const canManageRoutes = ['owner', 'operator'].includes(currentUser?.role) || hasPermission(activeSchool, currentUser, 'manage_fees');
+  const studentLeaves = byCampus(workspace.studentLeaves || []);
   const activeRoute = routes.find((r) => r.id === selectedRouteId) || routes[0] || null;
   const routeStudents = activeRoute ? students.filter((s) => (activeRoute.assignedStudentIds || []).includes(s.id)) : [];
 
@@ -61,9 +65,11 @@ export default function BusFerryPage() {
         </div>
         <div className="flex gap-2">
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="px-3 py-2 rounded-xl border bg-white text-xs font-bold" />
-          <button onClick={() => setShowAddRoute(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
-            <Plus className="w-4 h-4" /> လမ်းကြောင်းအသစ်
-          </button>
+          {canManageRoutes && (
+            <button onClick={() => setShowAddRoute(true)} className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
+              <Plus className="w-4 h-4" /> လမ်းကြောင်းအသစ်
+            </button>
+          )}
         </div>
       </div>
 
@@ -85,8 +91,12 @@ export default function BusFerryPage() {
               </div>
               {r.stops?.length > 0 && <p className="text-[11px] text-slate-600 flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" /> {r.stops.join(' → ')}</p>}
               <div className="flex flex-wrap gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
-                <button onClick={() => setAssignRoute(r)} className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold flex items-center gap-1"><Users className="w-3.5 h-3.5" /> ကျောင်းသားတွဲမည်</button>
-                <button onClick={() => handleGenerateFees(r)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold flex items-center gap-1"><FileText className="w-3.5 h-3.5" /> ဖယ်ရီကြေး Invoice ထုတ်မည်</button>
+                {canManageRoutes && (
+                  <>
+                    <button onClick={() => setAssignRoute(r)} className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold flex items-center gap-1"><Users className="w-3.5 h-3.5" /> ကျောင်းသားတွဲမည်</button>
+                    <button onClick={() => handleGenerateFees(r)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold flex items-center gap-1"><FileText className="w-3.5 h-3.5" /> ဖယ်ရီကြေး Invoice ထုတ်မည်</button>
+                  </>
+                )}
               </div>
             </div>
           );
@@ -102,10 +112,18 @@ export default function BusFerryPage() {
           <div className="divide-y divide-slate-100">
             {routeStudents.length === 0 ? <p className="p-8 text-center text-xs text-slate-400">ဤလမ်းကြောင်းတွင် ကျောင်းသား မတွဲရသေးပါ</p> : routeStudents.map((stu) => {
               const log = logsToday.find((l) => l.studentId === stu.id);
+              const approvedLeave = getApprovedLeaveForDate(studentLeaves, stu.id, date);
               return (
-                <div key={stu.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                <div key={stu.id} className={`p-4 flex flex-wrap items-center justify-between gap-3 ${approvedLeave ? 'bg-amber-50/60' : ''}`}>
                   <div>
-                    <p className="font-bold text-sm text-slate-900">{stu.fullName}</p>
+                    <p className="font-bold text-sm text-slate-900">
+                      {stu.fullName}
+                      {approvedLeave && (
+                        <span className="ml-2 px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-extrabold">
+                          📝 ခွင့်ရထားသည် ({approvedLeave.leaveLabel})
+                        </span>
+                      )}
+                    </p>
                     <p className="text-xs text-slate-500">{stu.studentCode} • {stu.grade} • Parent: {stu.parentPhone}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">

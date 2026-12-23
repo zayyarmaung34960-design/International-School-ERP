@@ -5,7 +5,7 @@ import { normalizeScannerInput, codesMatch } from '../utils/barcode';
 import { getEffectiveHardwareConfig } from '../utils/hardwareConfig';
 import { useGlobalBarcodeScanner } from '../hooks/useGlobalBarcodeScanner';
 import CameraScannerModal from '../components/CameraScannerModal';
-import { compressImageToDataUrl } from '../utils/guardrails';
+import { compressImageToDataUrl, getLocalDateStr } from '../utils/guardrails';
 import { saveMediaBlob, loadMediaBlob } from '../services/erpService';
 import { issueGuardianGatePass, verifyAndUseGatePass } from '../services/phase2Service';
 import { printGatePassSlip } from '../utils/printEngine';
@@ -55,7 +55,7 @@ export default function GatePassPage() {
   };
 
   const hwScanner = getEffectiveHardwareConfig(activeSchool).scanner;
-  useGlobalBarcodeScanner({ scannerCfg: hwScanner, enabled: !showScanner && !showIssueModal, onScan: (code) => { setPinLookup(code); showToast(`Pass ကုဒ် ${code} ဖတ်ပြီး — "စစ်ဆေးမည်" ကို နှိပ်ပါ`); } });
+  useGlobalBarcodeScanner({ scannerCfg: hwScanner, enabled: !showScanner && !showCreate, onScan: (code) => { setPinLookup(code); showToast(`Pass ကုဒ် ${code} ဖတ်ပြီး — "စစ်ဆေးမည်" ကို နှိပ်ပါ`); } });
 
   const handlePrintPass = async (pass) => {
     const photoDataUrl = pass.photoBlobId ? await loadMediaBlob(activeSchoolId, pass.photoBlobId, mode) : null;

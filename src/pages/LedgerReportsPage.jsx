@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Download, Shield, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { hasPermission } from '../config/features';
 import { formatMoney, safeInt, exportRowsToExcelCSV } from '../utils/guardrails';
 import { addGeneralExpense } from '../services/erpService';
 import Modal from '../components/Modal';
@@ -18,6 +19,9 @@ export default function LedgerReportsPage() {
     last5Digits: ''
   });
 
+  if (!hasPermission(activeSchool, currentUser, 'view_ledger') && currentUser?.role !== 'owner') {
+    return <div className="bg-white rounded-2xl border border-rose-200 p-8 text-center text-sm font-bold text-rose-700">ဤငွေစာရင်း (Master Ledger) ကို ကြည့်ရှုခွင့် မရှိပါ။</div>;
+  }
   const ledger = (workspace.ledger || []).filter(
     (l) => activeCampusId === 'all' || l.campusId === activeCampusId
   );

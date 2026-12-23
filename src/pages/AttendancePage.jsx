@@ -8,6 +8,7 @@ import { hasMedicalAlert, getLocalDateStr, getLocalTimeStr } from '../utils/guar
 import { getEffectiveHardwareConfig } from '../utils/hardwareConfig';
 import { useGlobalBarcodeScanner } from '../hooks/useGlobalBarcodeScanner';
 import { hasPermission } from '../config/features';
+import { getApprovedLeaveForDate } from '../utils/studentLeaveUtils';
 import Avatar from '../components/Avatar';
 
 export default function AttendancePage() {
@@ -170,6 +171,7 @@ export default function AttendancePage() {
         const handleTeacherSubmit = async (gradeName) => {
           const gradeStudents = students.filter((s) => (s.grade || 'Unassigned') === gradeName);
           const presentCnt = gradeStudents.filter((s) => (attMap.get(s.id)?.status || '') === 'present').length;
+          const leaveCnt = gradeStudents.filter((s) => (attMap.get(s.id)?.status || '') === 'leave' || Boolean(getApprovedLeaveForDate(workspace.studentLeaves || [], s.id, date))).length;
           await saveHandoverBatch(activeSchoolId, {
             date,
             grade: gradeName,
@@ -177,13 +179,14 @@ export default function AttendancePage() {
             status: 'submitted_to_operator',
             totalCount: gradeStudents.length,
             presentCount: presentCnt,
+            leaveCount: leaveCnt,
             submittedBy: currentUser?.fullName || 'Teacher',
             submittedAt: new Date().toISOString()
           }, currentUser, mode);
           await refreshData();
           await pushNotification(activeSchoolId, {
             title: `${gradeName} လူစုံစာရင်း ရောက်ရှိပါပြီ`,
-            body: `${currentUser?.fullName || 'ဆရာမ'} မှ ${date} အတွက် ကလေး ${presentCnt}/${gradeStudents.length} စာရင်း ပေးပို့လိုက်ပါသည်`,
+            body: `${currentUser?.fullName || 'ဆရာမ'} မှ ${date} အတွက် ရောက်ရှိ ${presentCnt}/${gradeStudents.length} • ခွင့် ${leaveCnt} ဦး စာရင်း ပေးပို့လိုက်ပါသည်`,
             targetRoles: ['operator']
           }, mode);
           showToast(`${gradeName} လူစုံစာရင်း Operator ထံ ပေးပို့ပြီးပါပြီ`);
@@ -198,6 +201,7 @@ export default function AttendancePage() {
             status: 'submitted_to_owner',
             totalCount: students.length,
             presentCount: students.filter((s) => (attMap.get(s.id)?.status || '') === 'present').length,
+            leaveCount: students.filter((s) => (attMap.get(s.id)?.status || '') === 'leave' || Boolean(getApprovedLeaveForDate(workspace.studentLeaves || [], s.id, date))).length,
             submittedGradesCount: submittedGrades.length,
             totalGradesCount: uniqueGrades.length,
             submittedBy: currentUser?.fullName || 'Operator',
@@ -221,7 +225,7 @@ export default function AttendancePage() {
                 </h3>
                 <p className="text-[11px] text-indigo-700">
                   နေ့စွဲ: {date} • ပေးပို့ပြီးအတန်း: {submittedGrades.length} / {uniqueGrades.length}
-                  {ownerBatch ? ` • ✅ Owner ထံ ပေးပို့ပြီး (${ownerBatch.presentCount}/${ownerBatch.totalCount} ဦး — ${ownerBatch.submittedBy})` : ''}
+                  {ownerBatch ? ` • ✅ Owner ထံ ပေးပို့ပြီး (ရောက် ${ownerBatch.presentCount}/${ownerBatch.totalCount} • ခွင့် ${ownerBatch.leaveCount || 0} — ${ownerBatch.submittedBy})` : ''}
                   
                 </p>
               </div>
@@ -274,8 +278,9 @@ export default function AttendancePage() {
             <tbody className="divide-y divide-slate-100 text-sm">
               {students.map((stu) => {
                 const rec = attMap.get(stu.id);
+                const approvedLeave = getApprovedLeaveForDate(workspace.studentLeaves || [], stu.id, date);
                 return (
-                  <tr key={stu.id} className="hover:bg-slate-50/70">
+                  <tr key={stu.id} className={`hover:bg-slate-50/70 ${approvedLeave ? 'bg-sky-50/50' : ''}`}>
                     <td className="p-3.5">
                       <div className="flex items-center gap-2.5">
                         <Avatar name={stu.fullName} blobId={stu.photoBlobId} size="sm" />
@@ -292,6 +297,11 @@ export default function AttendancePage() {
                           {stu.authorizedPickupName && (
                             <p className="text-[10px] text-indigo-700 font-bold">ကြိုခွင့်ရှိသူ: {stu.authorizedPickupName} ({stu.authorizedPickupPhone || '-'})</p>
                           )}
+                          {approvedLeave && (
+                            <p className="text-[10px] font-extrabold text-sky-800 mt-0.5">
+                              📝 ခွင့်ရထားပြီး: {approvedLeave.leaveLabel}{approvedLeave.departureTime ? ` (စောပြန် ${approvedLeave.departureTime})` : ''}{approvedLeave.isContagious ? ' 🚨' : ''}
+                            </p>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -300,7 +310,8 @@ export default function AttendancePage() {
                         {[
                           { id: 'present', label: 'တက်', icon: CheckCircle2, cls: 'bg-emerald-600 text-white' },
                           { id: 'late', label: 'နောက်ကျ', icon: Clock, cls: 'bg-amber-500 text-white' },
-                          { id: 'absent', label: 'ပျက်', icon: XCircle, cls: 'bg-rose-600 text-white' }
+                          { id: 'absent', label: 'ပျက်', icon: XCircle, cls: 'bg-rose-600 text-white' },
+                          { id: 'leave', label: 'ခွင့်', icon: Clock, cls: 'bg-sky-600 text-white' }
                         ].map((b) => {
                           const active = rec?.status === b.id;
                           return (

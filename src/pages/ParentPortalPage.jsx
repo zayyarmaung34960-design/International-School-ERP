@@ -26,6 +26,7 @@ import {
 import { printThermalReceipt, printGatePassSlip, printOfficialReportCard } from '../utils/printEngine';
 import Avatar from '../components/Avatar';
 import Modal from '../components/Modal';
+import StudentLeavesPage from './StudentLeavesPage';
 
 export default function ParentPortalPage() {
   const { activeSchool, activeSchoolId, workspace, currentUser, mode, refreshData, showToast } = useApp();
@@ -72,6 +73,8 @@ export default function ParentPortalPage() {
   const myHomeworks = (workspace.homeworks || []).filter((h) => myGrades.has(h.grade));
   const myPtcSlots = (workspace.ptcSlots || []).filter((s) => myGrades.has(s.grade));
   const myReports = (workspace.gradeReports || []).filter((r) => myChildIds.has(r.studentId));
+  const myLeaves = (workspace.studentLeaves || []).filter((lv) => myChildIds.has(lv.studentId));
+  const myLeavesAlertCnt = myLeaves.filter((lv) => ['pending', 'escalated'].includes(lv.status) && !lv.parentConfirmed).length;
 
   const handleConfirmSync = async (child, field) => {
     const nowTime = getLocalTimeStr();
@@ -194,6 +197,14 @@ export default function ParentPortalPage() {
         <button onClick={() => setTab('overview')} className={`px-3.5 py-2 rounded-xl text-xs font-bold ${tab === 'overview' ? 'bg-indigo-700 text-white' : 'bg-white border text-slate-600'}`}>
           ကြို/ပို့ & ကျောင်းလခ
         </button>
+        {isFeatureActive(activeSchool, 'student_leave') && (
+          <button onClick={() => setTab('leaves')} className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${tab === 'leaves' ? 'bg-indigo-700 text-white' : 'bg-white border text-slate-600'}`}>
+            <span>📝 ခွင့်တိုင်စနစ် ({myLeaves.length})</span>
+            {myLeavesAlertCnt > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">{myLeavesAlertCnt}</span>
+            )}
+          </button>
+        )}
         {isFeatureActive(activeSchool, 'guardian_gate_pass') && (
           <button onClick={() => setTab('gatepass')} className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${tab === 'gatepass' ? 'bg-indigo-700 text-white' : 'bg-white border text-slate-600'}`}>
             <ShieldCheck className="w-3.5 h-3.5" /> Guardian Gate Pass ({myGatePasses.length})
@@ -304,6 +315,9 @@ export default function ParentPortalPage() {
           </div>
         </div>
       )}
+
+      {/* TAB 1B: STUDENT LEAVE REQUESTS */}
+      {tab === 'leaves' && <StudentLeavesPage embedded />}
 
       {/* TAB 2: PARENT GUARDIAN GATE PASS */}
       {tab === 'gatepass' && (
