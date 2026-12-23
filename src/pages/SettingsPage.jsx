@@ -28,7 +28,8 @@ import {
   createLinkedUserAccount,
   forceLogoutUser,
   changeOwnPasswordLive,
-  updateUserProfileRecord
+  updateUserProfileRecord,
+  repairLegacySchoolData
 } from '../services/erpService';
 import { downloadJsonBackup, getLocalDateStr } from '../utils/guardrails';
 import HardwareSettingsPanel from '../components/HardwareSettingsPanel';
@@ -66,6 +67,7 @@ export default function SettingsPage() {
 
   const [tab, setTab] = useState('features'); // 'features' | 'config' | 'campuses' | 'users' | 'rbac' | 'hardware'
   const [confirmDel, setConfirmDel] = useState(null);
+  const [repairing, setRepairing] = useState(false);
   const [newOwnPw, setNewOwnPw] = useState('');
   const [customRoleTitle, setCustomRoleTitle] = useState('');
   const [customRoleId, setCustomRoleId] = useState('');
@@ -621,7 +623,34 @@ export default function SettingsPage() {
       {tab === 'users' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="bg-white rounded-2xl border p-5 space-y-3">
-            <h3 className="font-extrabold text-sm">ကျောင်းအကောင့်များ ({schoolUsers.length})</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-extrabold text-sm">ကျောင်းအကောင့်များ ({schoolUsers.length})</h3>
+              {isOwner && (
+                <button
+                  type="button"
+                  disabled={repairing}
+                  onClick={async () => {
+                    setRepairing(true);
+                    try {
+                      const res = await repairLegacySchoolData(activeSchoolId, activeSchool?.schoolCode, mode);
+                      await refreshData();
+                      showToast(
+                        `ပြင်ဆင်ပြီး — Aliases: ${res.aliasesWritten}, Staff-Link: ${res.staffLinked}, Noti: ${res.notifsFixed}${res.errors.length ? ` (Warnings: ${res.errors.length})` : ''}`,
+                        res.errors.length ? 'error' : 'success'
+                      );
+                    } catch (err) {
+                      showToast(err?.message || 'Legacy repair မအောင်မြင်ပါ', 'error');
+                    } finally {
+                      setRepairing(false);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-bold"
+                  title="အဟောင်းအကောင့်များအတွက် Login Aliases / Staff UID / Notification createdAt ပြန်ဖြည့်ပေးရန်"
+                >
+                  {repairing ? 'စစ်ဆေးနေသည်...' : '🛠️ Legacy Data Repair'}
+                </button>
+              )}
+            </div>
             {schoolUsers.map((u) => (
               <div key={u.uid} className="p-3 rounded-xl bg-slate-50 border flex items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">

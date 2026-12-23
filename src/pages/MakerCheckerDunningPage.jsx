@@ -151,9 +151,13 @@ export default function MakerCheckerDunningPage() {
                       </button>
                       <button
                         onClick={async () => {
-                          await decideMakerCheckerRequest(activeSchoolId, req, 'approve', 'Approved by Owner', currentUser, mode);
-                          await refreshData();
-                          showToast('✅ Checker အတည်ပြုပြီး Invoice နှင့် Ledger ချိန်ညှိပြီးပါပြီ');
+                          try {
+                            await decideMakerCheckerRequest(activeSchoolId, req, 'approve', 'Approved by Owner', currentUser, mode);
+                            await refreshData();
+                            showToast('✅ Checker အတည်ပြုပြီး Invoice နှင့် Ledger ချိန်ညှိပြီးပါပြီ');
+                          } catch (err) {
+                            showToast(err?.message || 'အတည်ပြုရာတွင် အမှားဖြစ်ပါသည်', 'error');
+                          }
                         }}
                         className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1"
                       >
@@ -364,10 +368,14 @@ export default function MakerCheckerDunningPage() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await decideMakerCheckerRequest(activeSchoolId, rejectTarget, 'reject', rejectReason.trim(), currentUser, mode);
-              await refreshData();
-              setRejectTarget(null);
-              showToast('တောင်းဆိုချက်ကို ငြင်းပယ်ပြီးပါပြီ');
+              try {
+                await decideMakerCheckerRequest(activeSchoolId, rejectTarget, 'reject', rejectReason.trim(), currentUser, mode);
+                await refreshData();
+                setRejectTarget(null);
+                showToast('တောင်းဆိုချက်ကို ငြင်းပယ်ပြီးပါပြီ');
+              } catch (err) {
+                showToast(err?.message || 'ငြင်းပယ်ရာတွင် အမှားဖြစ်ပါသည်', 'error');
+              }
             }}
             className="space-y-3"
           >

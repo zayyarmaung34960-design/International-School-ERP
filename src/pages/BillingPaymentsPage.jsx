@@ -179,8 +179,13 @@ export default function BillingPaymentsPage() {
 
   const handleReviewDecision = async (decision, reason) => {
     if (!inspectPayment) return;
-    await reviewPaymentProof(activeSchoolId, inspectPayment, decision, reason, currentUser, mode);
-    await refreshData();
+    try {
+      await reviewPaymentProof(activeSchoolId, inspectPayment, decision, reason, currentUser, mode);
+      await refreshData();
+    } catch (err) {
+      showToast(err?.message || 'ငွေလွှဲအတည်ပြုရာတွင် အမှားဖြစ်ပါသည်', 'error');
+      return;
+    }
     setInspectPayment(null);
     showToast(decision === 'approve' ? '✅ ငွေလွှဲအတည်ပြုပြီး Ledger ထဲ ထည့်သွင်းပြီးပါပြီ' : '❌ ငွေလွှဲပြေစာကို ငြင်းပယ်ပြီးပါပြီ');
   };

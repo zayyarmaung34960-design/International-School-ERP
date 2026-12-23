@@ -143,9 +143,10 @@ export default function FounderPanel() {
       return;
     }
     try {
+      let delRes = null;
       if (owner?.uid) {
         await forceLogoutUser(owner.uid, mode);
-        await deleteOwnerUserAccount(owner.uid, school.schoolCode, owner, mode);
+        delRes = await deleteOwnerUserAccount(owner.uid, school.schoolCode, owner, mode);
       }
       await updateSchoolRecord(
         school.id,
@@ -157,7 +158,7 @@ export default function FounderPanel() {
       setDeleteOwnerTarget(null);
       setDeleteConfirmText('');
       await refreshData();
-      showToast('Owner အကောင့်နှင့် ကျောင်းသက်တမ်းကို အတည်ပြု ၂ ဆင့်ဖြင့် ဖျက်/ရပ်ဆိုင်းပြီးပါပြီ');
+      showToast(delRes?.note || 'Owner အကောင့်နှင့် ကျောင်းသက်တမ်းကို အတည်ပြု ၂ ဆင့်ဖြင့် ဖျက်/ရပ်ဆိုင်းပြီးပါပြီ', delRes?.authDeleted === false ? 'error' : 'success');
     } catch (err) {
       showToast(err?.message || 'ဖျက်သိမ်းရာတွင် အမှားဖြစ်ပါသည်', 'error');
     }

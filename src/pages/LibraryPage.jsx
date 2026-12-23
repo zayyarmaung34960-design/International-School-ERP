@@ -45,7 +45,11 @@ export default function LibraryPage() {
     if (!stu) return showToast('ကျောင်းသား ID မတွေ့ပါ', 'error');
     if (!bk) return showToast('စာအုပ် Barcode မတွေ့ပါ', 'error');
     if (safeInt(bk.availableCopies) <= 0) return showToast('ဤစာအုပ် လက်ကျန်မရှိတော့ပါ', 'error');
-    await borrowLibraryBook(activeSchoolId, { book: bk, student: stu, loanDays }, currentUser, mode);
+    try {
+      await borrowLibraryBook(activeSchoolId, { book: bk, student: stu, loanDays }, currentUser, mode);
+    } catch (err) {
+      return showToast(err?.message || 'စာအုပ်ငှားရာတွင် အမှားဖြစ်ပါသည်', 'error');
+    }
     await refreshData();
     setStudentScan('');
     setBookScan('');
@@ -55,7 +59,11 @@ export default function LibraryPage() {
   const handleReturn = async (loan) => {
     const overdueDays = calcOverdueDays(loan.dueDate);
     const fineMMK = overdueDays * dailyFine;
-    await returnLibraryBook(activeSchoolId, { loan, fineMMK, recordFineToLedger: fineMMK > 0 }, currentUser, mode);
+    try {
+      await returnLibraryBook(activeSchoolId, { loan, fineMMK, recordFineToLedger: fineMMK > 0 }, currentUser, mode);
+    } catch (err) {
+      return showToast(err?.message || 'စာအုပ်ပြန်အပ်ရာတွင် အမှားဖြစ်ပါသည်', 'error');
+    }
     await refreshData();
     showToast(fineMMK > 0 ? `ပြန်အပ်ပြီး (Overdue ${overdueDays} ရက် • ဒဏ်ကြေး ${formatMoney(fineMMK)} Ledger ထဲထည့်ပြီး)` : 'စာအုပ်ပြန်အပ် မှတ်တမ်းတင်ပြီးပါပြီ');
   };

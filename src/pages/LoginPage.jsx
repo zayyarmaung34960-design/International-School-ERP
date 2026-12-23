@@ -1,17 +1,18 @@
 import React, { useState } from 'react';
-import { GraduationCap, Shield, KeyRound, Globe, Sparkles, CheckCircle2 } from 'lucide-react';
+import { GraduationCap, Shield, KeyRound, Globe, Sparkles, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isFirebaseConfigured } from '../firebase';
 
 export default function LoginPage() {
   const { lang, toggleLang, loginDemoRole, loginGoogle, loginCredentials, showToast } = useApp();
   const [loginMethod, setLoginMethod] = useState('code'); // 'code' | 'email' | 'phone'
-  const [schoolCode, setSchoolCode] = useState('INTL01');
-  const [loginId, setLoginId] = useState('owner');
-  const [password, setPassword] = useState('123456');
+  const liveReady = isFirebaseConfigured();
+  const [schoolCode, setSchoolCode] = useState(() => (liveReady ? '' : 'INTL01'));
+  const [loginId, setLoginId] = useState(() => (liveReady ? '' : 'owner'));
+  const [password, setPassword] = useState(() => (liveReady ? '' : '123456'));
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const liveReady = isFirebaseConfigured();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -121,7 +122,7 @@ export default function LoginPage() {
               <button
                 key={m.id}
                 type="button"
-                onClick={() => { setLoginMethod(m.id); setLoginId(''); }}
+                onClick={() => { setLoginMethod(m.id); setLoginId(''); setError(''); }}
                 className={`py-2 rounded-lg text-[11px] font-extrabold transition ${
                   loginMethod === m.id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                 }`}
@@ -140,7 +141,7 @@ export default function LoginPage() {
                   type="text"
                   value={schoolCode}
                   onChange={(e) => setSchoolCode(e.target.value.toUpperCase())}
-                  placeholder="INTL01"
+                  placeholder={liveReady ? 'ကျောင်းကုဒ် (ဥပမာ- YEIS01)' : 'INTL01'}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 outline-none text-sm font-mono font-bold"
                 />
               </div>
@@ -160,13 +161,24 @@ export default function LoginPage() {
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Password</label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 outline-none text-sm"
-                />
+                <div className="relative">
+                  <input
+                    required
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••"
+                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 outline-none text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                    title={showPassword ? 'Hide Password' : 'Show Password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
             </div>
             <button

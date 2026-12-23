@@ -80,19 +80,25 @@ export default function UniformPosPage() {
   const handleCheckout = async () => {
     if (cart.length === 0) return;
     const stu = students.find((s) => s.id === selectedStudentId);
-    const sale = await checkoutUniformSale(
-      activeSchoolId,
-      {
-        campusId: activeCampusId === 'all' ? activeSchool?.campuses?.[0]?.id || 'campus_ygn' : activeCampusId,
-        studentId: stu?.id || '',
-        studentName: stu ? `${stu.fullName} (${stu.grade})` : 'Walk-in Parent',
-        items: cart,
-        discountMMK,
-        method: payMethod
-      },
-      currentUser,
-      mode
-    );
+    let sale;
+    try {
+      sale = await checkoutUniformSale(
+        activeSchoolId,
+        {
+          campusId: activeCampusId === 'all' ? activeSchool?.campuses?.[0]?.id || 'campus_ygn' : activeCampusId,
+          studentId: stu?.id || '',
+          studentName: stu ? `${stu.fullName} (${stu.grade})` : 'Walk-in Parent',
+          items: cart,
+          discountMMK,
+          method: payMethod
+        },
+        currentUser,
+        mode
+      );
+    } catch (err) {
+      showToast(err?.message || 'အရောင်းသိမ်းဆည်းရာတွင် အမှားဖြစ်ပါသည်', 'error');
+      return;
+    }
     await refreshData();
     setCart([]);
     showToast(`အရောင်းဘောင်ချာ ${sale.receiptNo} သိမ်းဆည်းပြီး Master Ledger ထဲ ထည့်ပြီးပါပြီ`);
