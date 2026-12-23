@@ -1,7 +1,49 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { Camera, X, Flashlight, Image as ImageIcon, Keyboard, AlertCircle, SwitchCamera } from 'lucide-react';
 import { applyScannerPipeline } from '../utils/hardwareConfig';
+
+const SUPPORTED_FORMATS = [
+  Html5QrcodeSupportedFormats.CODE_128,
+  Html5QrcodeSupportedFormats.CODE_39,
+  Html5QrcodeSupportedFormats.EAN_13,
+  Html5QrcodeSupportedFormats.EAN_8,
+  Html5QrcodeSupportedFormats.ITF,
+  Html5QrcodeSupportedFormats.UPC_A,
+  Html5QrcodeSupportedFormats.UPC_E,
+  Html5QrcodeSupportedFormats.CODABAR,
+  Html5QrcodeSupportedFormats.QR_CODE,
+  Html5QrcodeSupportedFormats.DATA_MATRIX,
+  Html5QrcodeSupportedFormats.PDF_417
+];
+
+async function resizeImageForScan(file, maxEdge = 1600) {
+  if (!file || file.size < 900 * 1024) return file;
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      const url = URL.createObjectURL(file);
+      i.onload = () => { URL.revokeObjectURL(url); resolve(i); };
+      i.onerror = (err) => { URL.revokeObjectURL(url); reject(err); };
+      i.src = url;
+    });
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    const scale = Math.min(1, maxEdge / Math.max(w, h, 1));
+    if (scale >= 0.99) return file;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    return blob ? new File([blob], 'scan.jpg', { type: 'image/jpeg' }) : file;
+  } catch {
+    return file;
+  }
+}
 
 const SCANNER_REGION_ID = 'ise-universal-scanner-region';
 
@@ -113,7 +155,7 @@ export default function CameraScannerModal({
         if (!el) return;
         await stopAll();
 
-        const inst = new Html5Qrcode(SCANNER_REGION_ID, { verbose: false });
+        const inst = new Html5Qrcode(SCANNER_REGION_ID, { formatsToSupport: SUPPORTED_FORMATS, verbose: false });
         html5Ref.current = inst;
         setEngineLabel('Universal ZXing (1D + QR)');
 
@@ -167,9 +209,10 @@ export default function CameraScannerModal({
     if (!file) return;
     setErrorMsg('');
     try {
-      const inst = html5Ref.current || new Html5Qrcode(SCANNER_REGION_ID, { verbose: false });
+      const inst = html5Ref.current || new Html5Qrcode(SCANNER_REGION_ID, { formatsToSupport: SUPPORTED_FORMATS, verbose: false });
       if (inst.isScanning) await inst.stop().catch(() => {});
-      const decoded = await inst.scanFile(file, false);
+      const resized = await resizeImageForScan(file, 1600);
+      const decoded = await inst.scanFile(resized, false);
       if (decoded) { await finishWithCode(decoded, 'PHOTO'); return; }
       setErrorMsg('ပုံထဲတွင် Barcode / QR Code မတွေ့ပါ — ရှင်းလင်းသောပုံ ထပ်ရွေးပါ။');
     } catch {

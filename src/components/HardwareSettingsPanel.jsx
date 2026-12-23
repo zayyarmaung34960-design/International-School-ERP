@@ -10,7 +10,7 @@ import {
 } from '../utils/hardwareConfig';
 import {
   connectBluetoothPrinter, disconnectBluetoothPrinter, connectUsbPrinter,
-  getConnectedPrinterStatus, triggerCashDrawerKick
+  getConnectedPrinterStatus, getConnectionCapabilities, triggerCashDrawerKick
 } from '../utils/hardwareBridge';
 import {
   generateBarcodeSvg, generateLabelCommands, downloadBarcodePng, validateBarcodeValue
@@ -30,6 +30,8 @@ export default function HardwareSettingsPanel({
   const [hw, setHw] = useState(() => getEffectiveHardwareConfig(activeSchool));
   const [hasLocal, setHasLocal] = useState(() => hasLocalHardwareOverride(activeSchool?.id));
   const [connStatus, setConnStatus] = useState(() => getConnectedPrinterStatus());
+  const caps = getConnectionCapabilities();
+  const notifPerm = typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : (caps.isNativeAndroid ? 'prompt/android' : 'unsupported');
   const [bcSample, setBcSample] = useState('GHIS-2026-001');
   const [rawScanInput, setRawScanInput] = useState('');
   const [lastScanMeta, setLastScanMeta] = useState(null);
@@ -252,6 +254,11 @@ export default function HardwareSettingsPanel({
               </div>
             </div>
 
+            {(caps.isNativeAndroid && (!caps.webBluetooth || !caps.webUsb)) && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                <b>Android APK သတိပြုရန်:</b> ဤစက်၏ WebView တွင် Direct Web Bluetooth/USB မပါဝင်ပါ — Xprinter / Rongta / PT-210 / Sunmi Thermal Printer များအတွက် <b>RawBT Android App (Bitmap PNG)</b> သို့မဟုတ် <b>System Print / PDF</b> ကို ရွေးချယ်အသုံးပြုပါ။
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-slate-50 border">
               <button type="button" onClick={handleConnectBt} className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1">
                 <Bluetooth className="w-3.5 h-3.5" /> Bluetooth ချိတ်မည်
@@ -686,6 +693,27 @@ export default function HardwareSettingsPanel({
             >
               <BellRing className="w-4 h-4" /> Notification စမ်းသပ်မည်
             </button>
+            <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 text-[11px] text-indigo-950 space-y-1">
+              <p className="font-extrabold">Android Background Notification အတွက် စက်အလိုက် ဆက်တင် (Battery Saver):</p>
+              <p>• <b>Xiaomi / Redmi (HyperOS/MIUI):</b> App Info → Autostart ON + Battery Saver → No restrictions</p>
+              <p>• <b>Oppo / Realme (ColorOS):</b> App Info → Battery usage → Allow background activity + Auto-launch</p>
+              <p>• <b>Vivo (FuntouchOS):</b> Battery → High background power consumption ON</p>
+              <p>• <b>Samsung (One UI):</b> App Info → Battery → Unrestricted</p>
+              <p className="text-slate-600 pt-0.5">* App လုံးဝ Force-Close လုပ်ထားချိန် Push တက်စေရန် Firebase Blaze Plan တွင် <code>functions/index.js</code> ကို Deploy လုပ်ထားရန် လိုအပ်ပါသည်။</p>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border text-[11px] space-y-1">
+              <p className="font-extrabold text-slate-900">Pre-Flight စက်အခြေအနေ စစ်ဆေးချက် (Self-Check):</p>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                <span>Network: <b className={typeof navigator !== 'undefined' && navigator.onLine ? 'text-emerald-700' : 'text-rose-600'}>{typeof navigator !== 'undefined' && navigator.onLine ? 'Online' : 'Offline'}</b></span>
+                <span>Platform: <b>{caps.isNativeAndroid ? 'Android APK' : 'Web/PWA'}</b></span>
+                <span>Camera API: <b className={caps.cameraApi ? 'text-emerald-700' : 'text-amber-700'}>{caps.cameraApi ? 'Ready' : 'Photo Only'}</b></span>
+                <span>Notif Perm: <b>{notifPerm}</b></span>
+                <span>Web BT: <b className={caps.webBluetooth ? 'text-emerald-700' : 'text-slate-500'}>{caps.webBluetooth ? 'YES' : 'Use RawBT'}</b></span>
+                <span>WebUSB: <b className={caps.webUsb ? 'text-emerald-700' : 'text-slate-500'}>{caps.webUsb ? 'YES' : 'Use RawBT'}</b></span>
+                <span>Service Worker: <b className={caps.serviceWorker ? 'text-emerald-700' : 'text-slate-500'}>{caps.serviceWorker ? 'Supported' : 'Native'}</b></span>
+                <span>HW Override: <b>{hasLocal ? 'Device Local' : 'School Default'}</b></span>
+              </div>
+            </div>
             {mode === 'demo' && (
               <div className="pt-4 border-t">
                 <button type="button" onClick={handleResetDemo} className="px-3.5 py-2 rounded-xl border border-amber-300 text-amber-800 bg-amber-50 text-xs font-bold flex items-center gap-1.5">
