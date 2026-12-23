@@ -53,7 +53,8 @@ export function createInitialDemoState() {
     { uid: 'u_owner', role: 'owner', fullName: 'ဒေါ်မြတ်သန္တာ (School Owner)', loginId: 'owner', email: 'owner@goldenhorizon.edu.mm', schoolId, campusId: 'all', sessionVersion: 1, photoBlobId: null },
     { uid: 'u_operator', role: 'operator', fullName: 'ကိုသက်နိုင် (Admin Operator)', loginId: 'operator', email: 'admin@goldenhorizon.edu.mm', schoolId, campusId: 'campus_ygn', sessionVersion: 1, photoBlobId: null },
     { uid: 'u_teacher', role: 'teacher', fullName: 'Tr. Hsu Myat Noe (Grade 3)', loginId: 'teacher1', email: 'hsumyat@goldenhorizon.edu.mm', schoolId, campusId: 'campus_ygn', sessionVersion: 1, photoBlobId: null, staffId: 'stf_1' },
-    { uid: 'u_parent', role: 'parent', fullName: 'ဦးကျော်ဇင် (Parent)', loginId: 'parent1', email: 'kyawzin@parent.mm', schoolId, campusId: 'campus_ygn', sessionVersion: 1, photoBlobId: null, linkedStudentIds: ['stu_1', 'stu_2'] }
+    { uid: 'u_parent', role: 'parent', fullName: 'ဦးကျော်ဇင် (Parent)', loginId: 'parent1', email: 'kyawzin@parent.mm', phone: '09791234567', schoolId, campusId: 'campus_ygn', sessionVersion: 1, photoBlobId: null, linkedStudentIds: ['stu_1', 'stu_2'] },
+    { uid: 'u_student', role: 'student', fullName: 'မောင်ကောင်းမြတ်ဇင် (Student)', loginId: 'student1', email: 'leo@student.mm', phone: '09791234567', schoolId, campusId: 'campus_ygn', sessionVersion: 1, photoBlobId: null, linkedStudentIds: ['stu_1'] }
   ];
 
   const students = [
