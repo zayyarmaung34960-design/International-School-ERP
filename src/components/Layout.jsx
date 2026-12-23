@@ -29,7 +29,8 @@ import {
   KeyRound,
   Wifi,
   WifiOff,
-  BellRing
+  BellRing,
+  CalendarPlus
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isFeatureActive, hasPermission, getAllRolesForSchool } from '../config/features';
@@ -99,6 +100,10 @@ export default function Layout({ children }) {
     const targets = n.targetRoles || (n.targetRole ? [n.targetRole] : ['all']);
     return targets.includes('all') || targets.includes(role);
   });
+  const pendingStudentLeavesCount = (workspace.studentLeaves || []).filter((lv) => {
+    if (role === 'parent') return ['pending', 'escalated'].includes(lv.status) && !lv.parentConfirmed;
+    return ['pending', 'escalated'].includes(lv.status);
+  }).length;
   const pendingPaymentsCount = (workspace.payments || []).filter(
     (p) => p.status === 'pending_verification' && (activeCampusId === 'all' || p.campusId === activeCampusId)
   ).length;
@@ -109,9 +114,13 @@ export default function Layout({ children }) {
     navItems.push({ id: 'founder', label: t('founderPanel'), icon: Shield });
   } else if (role === 'parent') {
     navItems.push({ id: 'parent', label: t('parentPortal'), icon: Home });
+    if (isFeatureActive(activeSchool, 'student_leave')) {
+      navItems.push({ id: 'student_leaves', label: t('studentLeaves'), icon: CalendarPlus, badge: pendingStudentLeavesCount > 0 ? pendingStudentLeavesCount : null });
+    }
     navItems.push({ id: 'user_guide', label: 'User Guide Book', icon: BookOpen });
   } else if (role === 'student') {
     navItems.push({ id: 'dashboard', label: t('dashboard'), icon: LayoutDashboard });
+    if (isFeatureActive(activeSchool, 'student_leave')) navItems.push({ id: 'student_leaves', label: 'မိမိ ခွင့်တိုင်စာများ', icon: CalendarPlus });
     if (isFeatureActive(activeSchool, 'timetable_homework')) navItems.push({ id: 'timetable', label: 'အချိန်ဇယား & အိမ်စာ', icon: CalendarDays });
     if (isFeatureActive(activeSchool, 'multi_curriculum_grading')) navItems.push({ id: 'grading', label: 'မိမိ Report Card များ', icon: Award });
     if (isFeatureActive(activeSchool, 'library_lending')) navItems.push({ id: 'library', label: 'မိမိငှားထားသော စာအုပ်', icon: BookMarked });
@@ -125,6 +134,9 @@ export default function Layout({ children }) {
     }
     if (isFeatureActive(activeSchool, 'attendance_dropoff') && can('manage_attendance')) {
       navItems.push({ id: 'attendance', label: t('attendance'), icon: UserCheck });
+    }
+    if (isFeatureActive(activeSchool, 'student_leave') && (can('student_leave_approve') || can('student_leave_request') || ['nurse', 'driver'].includes(role))) {
+      navItems.push({ id: 'student_leaves', label: t('studentLeaves'), icon: CalendarPlus, badge: pendingStudentLeavesCount > 0 ? pendingStudentLeavesCount : null });
     }
     if (isFeatureActive(activeSchool, 'two_way_payments') && can('manage_fees')) {
       navItems.push({
