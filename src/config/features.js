@@ -5,6 +5,8 @@
  * Tier 3: Operator     -> ON/OFF & Customize ONLY features enabled by Founder + Owner + Delegated
  */
 
+import { DEFAULT_HARDWARE_CONFIG } from '../utils/hardwareConfig';
+
 export const FEATURE_CATALOG = [
   // ================= PHASE 1: CORE STABLE =================
   {
@@ -297,6 +299,7 @@ export const DEFAULT_SCHOOL_CONFIG = {
     { id: 'sub_mo', name: 'စာရိတ္တနှင့် ပြည်သူ့နီတိ (Moral & Civics)', maxMarks: 100, passMarks: 40, group: 'Core' },
     { id: 'sub_ls', name: 'ဘဝတွက်တာကျွမ်းကျင်စရာ (Life Skills)', maxMarks: 100, passMarks: 40, group: 'Activity' }
   ],
+  hardware: DEFAULT_HARDWARE_CONFIG,
   rolePermissions: {},
   customRoles: [],
   customPermissionsCatalog: [],
@@ -449,7 +452,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   nurse: ['view_dashboard', 'manage_students', 'view_medical_alerts', 'canteen_pos', 'leave_request'],
   staff_other: ['view_dashboard', 'leave_request'],
   parent: ['view_dashboard'],
-  student: ['view_dashboard', 'timetable_homework', 'grading_manage', 'library_manage']
+  student: ['view_dashboard']
 };
 
 export function getAllRolesForSchool(school) {
