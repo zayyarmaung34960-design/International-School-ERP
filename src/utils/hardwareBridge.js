@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+
 let _btChar = null;
 let _btDeviceName = '';
 let _usbDevice = null;
@@ -11,6 +13,18 @@ const BLE_PRINTER_SERVICES = [
   '0000ff00-0000-1000-8000-00805f9b34fb',
   '0000ae30-0000-1000-8000-00805f9b34fb'
 ];
+
+export function getConnectionCapabilities() {
+  const isNative = typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform?.();
+  return {
+    isNativeAndroid: Boolean(isNative),
+    webBluetooth: typeof navigator !== 'undefined' && Boolean(navigator.bluetooth),
+    webUsb: typeof navigator !== 'undefined' && Boolean(navigator.usb),
+    cameraApi: typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia),
+    serviceWorker: typeof navigator !== 'undefined' && 'serviceWorker' in navigator,
+    notificationsApi: typeof window !== 'undefined' && ('Notification' in window || Boolean(isNative))
+  };
+}
 
 export function getConnectedPrinterStatus() {
   return {
@@ -164,7 +178,7 @@ export async function renderReceiptLinesToCanvas(lines = [], printerCfg = {}, ba
 
   const mctx = document.createElement('canvas').getContext('2d');
   const drawnItems = [];
-  let y = pad + 8;
+  let y = pad + 14;
 
   for (const item of lines) {
     if (!item) continue;
@@ -175,11 +189,11 @@ export async function renderReceiptLinesToCanvas(lines = [], printerCfg = {}, ba
     }
     const fontSz = item.big ? Math.round(baseFont * 1.25) : item.small ? Math.round(baseFont * 0.85) : baseFont;
     const weight = item.bold ? '700' : '500';
-    mctx.font = `${weight} ${fontSz}px "Noto Sans Myanmar", Inter, sans-serif`;
+    mctx.font = `${weight} ${fontSz}px "Noto Sans Myanmar", "Padauk", "Pyidaungsu", "Myanmar Text", Inter, sans-serif`;
 
     if (item.type === 'row') {
       drawnItems.push({ type: 'row', y: y + fontSz, fontSz, weight, left: String(item.left || ''), right: String(item.right || '') });
-      y += Math.round(fontSz * 1.38);
+      y += Math.round(fontSz * 1.54);
     } else {
       const words = String(item.text || '').split(' ');
       let cur = '';
@@ -187,7 +201,7 @@ export async function renderReceiptLinesToCanvas(lines = [], printerCfg = {}, ba
         const test = cur ? `${cur} ${w}` : w;
         if (mctx.measureText(test).width > contentW && cur) {
           drawnItems.push({ type: 'text', y: y + fontSz, fontSz, weight, align: item.align || 'left', text: cur });
-          y += Math.round(fontSz * 1.35);
+          y += Math.round(fontSz * 1.52);
           cur = w;
         } else {
           cur = test;
@@ -195,7 +209,7 @@ export async function renderReceiptLinesToCanvas(lines = [], printerCfg = {}, ba
       }
       if (cur) {
         drawnItems.push({ type: 'text', y: y + fontSz, fontSz, weight, align: item.align || 'left', text: cur });
-        y += Math.round(fontSz * 1.35);
+        y += Math.round(fontSz * 1.52);
       }
     }
     if (item.gapAfter) y += Number(item.gapAfter);
@@ -211,7 +225,7 @@ export async function renderReceiptLinesToCanvas(lines = [], printerCfg = {}, ba
     });
   }
   const bcHeight = bcImg ? Math.min(130, Math.round((bcImg.height / Math.max(1, bcImg.width)) * contentW)) : 0;
-  const totalH = y + (bcImg ? bcHeight + 18 : 0) + pad + 20;
+  const totalH = y + (bcImg ? bcHeight + 22 : 0) + pad + 28;
 
   const canvas = document.createElement('canvas');
   canvas.width = widthPx;
@@ -232,13 +246,13 @@ export async function renderReceiptLinesToCanvas(lines = [], printerCfg = {}, ba
       ctx.stroke();
       ctx.setLineDash([]);
     } else if (it.type === 'row') {
-      ctx.font = `${it.weight} ${it.fontSz}px "Noto Sans Myanmar", Inter, sans-serif`;
+      ctx.font = `${it.weight} ${it.fontSz}px "Noto Sans Myanmar", "Padauk", "Pyidaungsu", "Myanmar Text", Inter, sans-serif`;
       ctx.textAlign = 'left';
       ctx.fillText(it.left, pad, it.y, contentW * 0.58);
       ctx.textAlign = 'right';
       ctx.fillText(it.right, widthPx - pad, it.y, contentW * 0.45);
     } else {
-      ctx.font = `${it.weight} ${it.fontSz}px "Noto Sans Myanmar", Inter, sans-serif`;
+      ctx.font = `${it.weight} ${it.fontSz}px "Noto Sans Myanmar", "Padauk", "Pyidaungsu", "Myanmar Text", Inter, sans-serif`;
       ctx.textAlign = it.align === 'center' ? 'center' : it.align === 'right' ? 'right' : 'left';
       const x = it.align === 'center' ? widthPx / 2 : it.align === 'right' ? widthPx - pad : pad;
       ctx.fillText(it.text, x, it.y, contentW);
