@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Printer, Download, Image as ImageIcon, Receipt, X } from 'lucide-react';
 import {
   subscribePrintPreview,
@@ -12,6 +12,7 @@ import { downloadBarcodePng } from '../utils/barcode';
 
 export default function PrintPreviewModal({ showToast }) {
   const [job, setJob] = useState(null);
+  const pushedRef = useRef(false);
 
   useEffect(() => {
     const unsub = subscribePrintPreview((nextJob) => setJob(nextJob));
@@ -20,10 +21,11 @@ export default function PrintPreviewModal({ showToast }) {
 
   useEffect(() => {
     if (!job) return;
-    const onPop = () => closePrintPreview();
-    const onKey = (e) => {
-      if (e.key === 'Escape') closePrintPreview();
-    };
+    if (!pushedRef.current) {
+      try { window.history.pushState({ isePrintPreview: true }, ''); pushedRef.current = true; } catch {}
+    }
+    const onPop = () => { pushedRef.current = false; closePrintPreview(); };
+    const onKey = (e) => { if (e.key === 'Escape') handleClose(); };
     window.addEventListener('popstate', onPop);
     window.addEventListener('keydown', onKey);
     return () => {
@@ -31,6 +33,15 @@ export default function PrintPreviewModal({ showToast }) {
       window.removeEventListener('keydown', onKey);
     };
   }, [job]);
+
+  const handleClose = () => {
+    const hadPush = pushedRef.current;
+    pushedRef.current = false;
+    closePrintPreview();
+    if (hadPush && window.history.state?.isePrintPreview) {
+      try { window.history.back(); } catch {}
+    }
+  };
 
   if (!job) return null;
 
@@ -63,7 +74,7 @@ export default function PrintPreviewModal({ showToast }) {
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
-            onClick={closePrintPreview}
+            onClick={handleClose}
             className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow shrink-0"
           >
             <ArrowLeft className="w-4 h-4" /> ပြန်ထွက်မည် (Back)
@@ -106,7 +117,7 @@ export default function PrintPreviewModal({ showToast }) {
           )}
           <button
             type="button"
-            onClick={closePrintPreview}
+            onClick={handleClose}
             className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
             title="ပိတ်မည်"
           >

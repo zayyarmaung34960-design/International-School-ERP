@@ -166,6 +166,12 @@ export default function Layout({ children }) {
     }
   }
 
+  useEffect(() => {
+    if (!isFounder && navItems.length > 0 && !navItems.some((item) => item.id === activePage)) {
+      setActivePage(navItems[0].id);
+    }
+  }, [role, activeSchool?.id, activeSchool?.config?.rolePermissions]);
+
   const handleNav = (id) => {
     setActivePage(id);
     setMobileOpen(false);

@@ -215,6 +215,22 @@ export default function CameraScannerModal({
     onClose?.();
   };
 
+  const pushedBackRef = useRef(false);
+  useEffect(() => {
+    if (!open) { pushedBackRef.current = false; return; }
+    if (!pushedBackRef.current) {
+      try { window.history.pushState({ iseScanner: true }, ''); pushedBackRef.current = true; } catch {}
+    }
+    const onPop = () => { pushedBackRef.current = false; stopCamera(); onClose?.(); };
+    const onKey = (e) => { if (e.key === 'Escape') { stopCamera(); onClose?.(); } };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
   if (!open) return null;
 
   return (
