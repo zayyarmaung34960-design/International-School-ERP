@@ -299,29 +299,50 @@ export function AppProvider({ children }) {
 
     notifInitRef.current = false;
     seenNotifIdsRef.current = new Set();
+    let unsubNotifFallback = null;
+    const handleNotifSnap = (snap) => {
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      if (!notifInitRef.current) {
+        list.forEach((n) => seenNotifIdsRef.current.add(n.id));
+        notifInitRef.current = true;
+      } else {
+        list.forEach((n) => {
+          if (!seenNotifIdsRef.current.has(n.id)) {
+            seenNotifIdsRef.current.add(n.id);
+            const isSelf = Boolean(n.senderUid && n.senderUid === currentUser.uid);
+            const targets = n.targetRoles || (n.targetRole ? [n.targetRole] : ['all']);
+            const alreadyRead = n.read || (Array.isArray(n.readBy) && n.readBy.includes(currentUser.uid));
+            if (!isSelf && !alreadyRead && (targets.includes('all') || targets.includes(currentUser.role))) {
+              showStatusBarNotification({ title: n.title, body: n.body });
+            }
+          }
+        });
+      }
+      setWorkspace((prev) => ({ ...prev, notifications: list }));
+    };
+    const startNotifFallback = () => {
+      if (unsubNotifFallback) return;
+      unsubNotifFallback = onSnapshot(
+        query(collection(db, 'schools', scId, 'notifications'), limit(40)),
+        handleNotifSnap,
+        () => {}
+      );
+    };
     const unsubNotif = onSnapshot(
       query(collection(db, 'schools', scId, 'notifications'), orderBy('createdAt', 'desc'), limit(40)),
       (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        if (!notifInitRef.current) {
-          list.forEach((n) => seenNotifIdsRef.current.add(n.id));
-          notifInitRef.current = true;
-        } else {
-          list.forEach((n) => {
-            if (!seenNotifIdsRef.current.has(n.id)) {
-              seenNotifIdsRef.current.add(n.id);
-              const isSelf = Boolean(n.senderUid && n.senderUid === currentUser.uid);
-              const targets = n.targetRoles || (n.targetRole ? [n.targetRole] : ['all']);
-              const alreadyRead = n.read || (Array.isArray(n.readBy) && n.readBy.includes(currentUser.uid));
-              if (!isSelf && !alreadyRead && (targets.includes('all') || targets.includes(currentUser.role))) {
-                showStatusBarNotification({ title: n.title, body: n.body });
-              }
-            }
-          });
+        if (snap.empty) {
+          // Graceful check for legacy notification docs missing `createdAt`
+          startNotifFallback();
+          return;
         }
-        setWorkspace((prev) => ({ ...prev, notifications: list }));
+        handleNotifSnap(snap);
       },
-      () => {}
+      () => {
+        startNotifFallback();
+      }
     );
 
     const unsubDailyMenu = onSnapshot(
@@ -337,6 +358,7 @@ export function AppProvider({ children }) {
       unsubAtt();
       unsubHb();
       unsubNotif();
+      if (unsubNotifFallback) unsubNotifFallback();
       unsubDailyMenu();
     };
   }, [mode, currentUser?.uid, currentUser?.schoolId, currentUser?.role]);
@@ -386,7 +408,7 @@ export function AppProvider({ children }) {
     if (isFirebaseConfigured() && auth) {
       manualLoginRef.current = true;
       try {
-        const profile = await loginWithIdPasswordLive(schoolCode, loginId, password);
+        const profile = await loginWithIdPasswordLive(String(schoolCode || '').trim(), String(loginId || '').trim(), String(password || ''));
         setMode('live');
         setCurrentUser(profile);
         setActiveCampusId(profile.campusId || 'all');
