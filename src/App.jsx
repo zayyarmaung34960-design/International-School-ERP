@@ -10,6 +10,7 @@ import FounderPanel from './pages/FounderPanel';
 import DashboardPage from './pages/DashboardPage';
 import StudentsPage from './pages/StudentsPage';
 import AttendancePage from './pages/AttendancePage';
+import StudentLeavesPage from './pages/StudentLeavesPage';
 import BillingPaymentsPage from './pages/BillingPaymentsPage';
 import HrPayrollPage from './pages/HrPayrollPage';
 import LedgerReportsPage from './pages/LedgerReportsPage';
@@ -136,6 +137,7 @@ function MainRouter() {
                 {activePage === 'dashboard' && <DashboardPage />}
                 {activePage === 'students' && <StudentsPage />}
                 {activePage === 'attendance' && <AttendancePage />}
+                {activePage === 'student_leaves' && <StudentLeavesPage />}
                 {activePage === 'billing' && <BillingPaymentsPage />}
                 {activePage === 'hr' && <HrPayrollPage />}
                 {activePage === 'uniform_pos' && <UniformPosPage />}
