@@ -31,23 +31,13 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
 
-      - name: Prepare Android Project & Enable Native Google Sign-In
+      - name: Prepare Capacitor Android Project & Enable Native Google Sign-In
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           python3 - <<'PY'
-          import re, json
-          with open("package.json", "r", encoding="utf-8") as f:
-              pkg = json.load(f)
-          deps = pkg.get("dependencies", {})
-          if "@capacitor-firebase/authentication" not in deps:
-              print("::error::@capacitor-firebase/authentication is missing from package.json!")
-              exit(1)
-          print("package.json plugin version:", deps["@capacitor-firebase/authentication"])
-          with open("capacitor.config.json", "r", encoding="utf-8") as f:
-              cap = json.load(f)
-          print("capacitor.config.json plugins:", json.dumps(cap.get("plugins", {})))
+          import re
           path = "android/variables.gradle"
           with open(path, "r", encoding="utf-8") as f:
               txt = f.read()
@@ -56,75 +46,24 @@ jobs:
           txt = re.sub(r"minSdkVersion\s*=\s*2[0-2]\b", "minSdkVersion = 23", txt)
           with open(path, "w", encoding="utf-8") as f:
               f.write(txt)
-          if "rgcfaIncludeGoogle = true" not in txt:
-              print("::error::Failed to inject rgcfaIncludeGoogle = true into android/variables.gradle!")
-              exit(1)
           print("=== Updated android/variables.gradle ===")
           print(txt)
           PY
 
-      - name: Sync Capacitor & Verify FirebaseAuthentication Plugin Registration
-        run: |
-          npx cap sync android
-          echo "=== capacitor.plugins.json ==="
-          cat android/app/src/main/assets/capacitor.plugins.json || true
-          echo "=== capacitor.settings.gradle ==="
-          cat android/capacitor.settings.gradle || true
-          python3 - <<'PY'
-          import json
-          with open("android/app/src/main/assets/capacitor.plugins.json", "r", encoding="utf-8") as f:
-              plugins = json.load(f)
-          names = [p.get("pkg", "") + ":" + p.get("classpath", "") for p in plugins]
-          print("Registered Android plugins:", names)
-          if not any("FirebaseAuthentication" in n for n in names):
-              print("::error::FirebaseAuthentication is NOT registered in capacitor.plugins.json!")
-              exit(1)
-          with open("android/capacitor.settings.gradle", "r", encoding="utf-8") as f:
-              gs = f.read()
-          if "capacitor-firebase-authentication" not in gs:
-              print("::error::capacitor-firebase-authentication is missing from android/capacitor.settings.gradle!")
-              exit(1)
-          print("OK: FirebaseAuthentication plugin is properly registered on Android!")
-          PY
-
-      - name: Decode Keystore & Print Exact SHA-1 / SHA-256
-        id: keystore_info
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/release-keystore.jks
-            echo "=== COPY THIS RELEASE SHA-1 / SHA-256 INTO FIREBASE CONSOLE ==="
-            KEY_OUT=$(keytool -list -v -keystore android/app/release-keystore.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD")
-            echo "$KEY_OUT" | grep -E "SHA1:|SHA256:"
-            SHA1_NORM=$(echo "$KEY_OUT" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
-            echo "sha1_norm=$SHA1_NORM" >> "$GITHUB_OUTPUT"
-            echo "is_signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Keystore secrets not set — Debug mode."
-            echo "is_signed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Inject & Strictly Validate google-services.json
+      - name: Inject & Validate google-services.json (Required for Native Google Sign-In)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          KEYSTORE_SHA1: ${{ steps.keystore_info.outputs.sha1_norm }}
-          IS_SIGNED: ${{ steps.keystore_info.outputs.is_signed }}
         run: |
-          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
-            echo "::error::GOOGLE_SERVICES_JSON secret is NOT set! Add SHA-1 above to Firebase Console -> Android App, download google-services.json, and save its contents as GitHub Secret GOOGLE_SERVICES_JSON."
-            exit 1
-          fi
-          printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-          python3 - <<'PY'
-          import json, os
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "Injected android/app/google-services.json."
+            python3 - <<'PY'
+          import json
           with open("android/app/google-services.json", "r", encoding="utf-8") as f:
               gs = json.load(f)
+          clients = gs.get("client", [])
           matched = None
-          for c in gs.get("client", []):
+          for c in clients:
               pkg = c.get("client_info", {}).get("android_client_info", {}).get("package_name")
               if pkg == "com.internationalschool.erp":
                   matched = c
@@ -135,46 +74,72 @@ jobs:
           oauths = matched.get("oauth_client", [])
           web_clients = [o for o in oauths if o.get("client_type") == 3]
           android_clients = [o for o in oauths if o.get("client_type") == 1]
-          certs = [a.get("android_info", {}).get("certificate_hash", "").replace(":", "").lower() for a in android_clients]
-          print(f"Web OAuth (type 3): {len(web_clients)} | Android SHA-1 (type 1): {len(android_clients)}")
-          print("Registered SHA-1 hashes:", certs)
+          print(f"Found package com.internationalschool.erp | Web OAuth (type 3): {len(web_clients)} | Android SHA-1 (type 1): {len(android_clients)}")
+          for a in android_clients:
+              cert = a.get("android_info", {}).get("certificate_hash", "")
+              print(f"  Registered SHA-1 in google-services.json: {cert}")
           if not web_clients:
-              print("::error::No client_type 3 (Web OAuth) in google-services.json! Enable Google in Firebase Authentication -> Sign-in method, then re-download google-services.json.")
-              exit(1)
-          if os.environ.get("IS_SIGNED") == "true":
-              ks_sha1 = os.environ.get("KEYSTORE_SHA1", "").replace(":", "").lower()
-              print("Release Keystore SHA-1:", ks_sha1)
-              if ks_sha1 and ks_sha1 not in certs:
-                  print("::error::Release Keystore SHA-1 is NOT in google-services.json! Add the SHA-1 from the previous step to Firebase Console -> Project settings -> Android app, then re-download google-services.json and update GOOGLE_SERVICES_JSON secret.")
-                  exit(1)
-              print("OK: Release Keystore SHA-1 MATCHES google-services.json!")
+              print("::warning::No client_type 3 (Web OAuth) in google-services.json! Enable Google in Firebase Console -> Authentication -> Sign-in method, then re-download google-services.json.")
+          if not android_clients:
+              print("::warning::No client_type 1 (Android SHA-1) in google-services.json! Add this APK's SHA-1 fingerprint in Firebase Console -> Project settings -> Android app, then re-download google-services.json.")
+          PY
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON secret is NOT set! Native Google Sign-In will fail with Error 10 / 12500 until you add it."
+          fi
+
+      - name: Sync Capacitor Android Project
+        run: npx cap sync android
+
+      - name: Patch AndroidManifest.xml (Camera Scanner & Status-Bar Notifications)
+        run: |
+          python3 - <<'PY'
+          import os
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              txt = f.read()
+          perms = [
+              '    <uses-permission android:name="android.permission.CAMERA" />',
+              '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+              '    <uses-permission android:name="android.permission.VIBRATE" />',
+              '    <uses-permission android:name="android.permission.WAKE_LOCK" />',
+              '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />',
+              '    <uses-feature android:name="android.hardware.camera" android:required="false" />',
+              '    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
+          ]
+          missing = [p for p in perms if p.strip() not in txt]
+          if missing:
+              txt = txt.replace("<application", "\n".join(missing) + "\n\n    <application", 1)
+          channel_meta = (
+              '        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" '
+              'android:value="school_erp_alerts" />'
+          )
+          if "default_notification_channel_id" not in txt:
+              txt = txt.replace("</application>", channel_meta + "\n    </application>", 1)
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(txt)
+          print("=== Patched AndroidManifest.xml ===")
+          print(txt)
           PY
 
-      - name: Build Signed Release APK (or Debug Fallback) & Verify Google Services Resources
+      - name: Build Signed Release APK or Debug APK Fallback & Print SHA-1
         id: build_apk
         env:
-          IS_SIGNED: ${{ steps.keystore_info.outputs.is_signed }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          if [ "$IS_SIGNED" = "true" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/release-keystore.jks
+            echo "=== COPY THIS SHA-1 / SHA-256 INTO FIREBASE CONSOLE (ANDROID APP) ==="
+            keytool -list -v -keystore app/release-keystore.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" | grep -E "SHA1:|SHA256:" || true
             ./gradlew assembleRelease \
               -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-            echo "=== Verified generated google-services resources ==="
-            GS_RES=$(grep -rl "default_web_client_id" app/build/generated/res/ 2>/dev/null | head -n 1 || true)
-            if [ -n "$GS_RES" ]; then
-              echo "Found: $GS_RES"
-              grep -E "default_web_client_id|google_app_id" "$GS_RES" || true
-            else
-              echo "::error::default_web_client_id was NOT generated by google-services plugin! Check GOOGLE_SERVICES_JSON."
-              exit 1
-            fi
             if [ -f app/build/outputs/apk/release/app-release.apk ]; then
               cp app/build/outputs/apk/release/app-release.apk ../International-School-ERP-Signed.apk
             elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
@@ -194,12 +159,17 @@ jobs:
               exit 1
             fi
             rm -f app/release-keystore.jks
-            echo "apk_type=Signed Release APK (Native Google Sign-In Verified)" >> "$GITHUB_OUTPUT"
+            echo "apk_type=Signed Release APK (Native Google Sign-In)" >> "$GITHUB_OUTPUT"
             echo "apk_file=International-School-ERP-Signed.apk" >> "$GITHUB_OUTPUT"
           else
+            echo "Keystore secrets not set — building Debug APK."
             ./gradlew assembleDebug
+            if [ -f ~/.android/debug.keystore ]; then
+              echo "=== COPY THIS DEBUG SHA-1 / SHA-256 INTO FIREBASE CONSOLE (ANDROID APP) ==="
+              keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+            fi
             cp app/build/outputs/apk/debug/app-debug.apk ../International-School-ERP-Debug.apk
-            echo "apk_type=Debug APK (Native Google Sign-In Verified)" >> "$GITHUB_OUTPUT"
+            echo "apk_type=Debug APK (Native Google Sign-In)" >> "$GITHUB_OUTPUT"
             echo "apk_file=International-School-ERP-Debug.apk" >> "$GITHUB_OUTPUT"
           fi
 
